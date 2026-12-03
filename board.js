@@ -5,6 +5,7 @@
  *
  * A view only. It reads what already exists and writes nothing:
  *   PLAN.md                       components, edges, tasks (agentviz/lib.js parser)
+ *   REQUIREMENTS.md               the idea before the plan: which sections are written (agentviz/requirements.js)
  *   <git common dir>/agentviz/    the hook events (which session touched which file, holds which claim) and locks
  *   git                           uncommitted changes and the last commit per component
  *   agentviz/check.js         evidence behind every [x] (paths and line ranges; tests only with --tests)
@@ -29,6 +30,7 @@ const check = require('./check');
 const activity = require('./activity');
 const kpi = require('./kpi');
 const actions = require('./actions');
+const requirements = require('./requirements');
 const crypto = require('crypto');
 
 const args = process.argv.slice(2);
@@ -314,6 +316,7 @@ function build(loc, { runTests = false, now = Date.now(), gitCache = {}, tickCac
     summary, capacity: capacity(components, tasks, live),
     components, tasks, sessions, changes, conflicts, locks: lib.locksOf(stateDir).filter(l => l.expiresAt > now),
     plans, duplicates: plan.duplicates, decisions: plan.decisions,
+    requirements: requirements.read(root),
     // tokens, cost, output and the day's timeline; who needs their person
     kpi: kpi.figures({ root, sessions, events, tasks, now, cache: tickCache.kpi = tickCache.kpi || {} }),
     attention: kpi.attention(sessions, now),
@@ -353,6 +356,7 @@ function serve(loc, { port = PORT, tries = PORT_CHOSEN ? 1 : PORT_TRIES, runTest
   const watch = (p, recursive) => { try { watchers.push(fs.watch(p, { recursive }, () => schedule(p))); } catch { /* not there yet */ } };
   // PLAN.md and its sub-plans; a sub-plan added later is seen by the 5 s poll
   watch(path.join(loc.root, 'PLAN.md'), false);
+  watch(path.join(loc.root, requirements.FILE), false);   // created later: seen by the poll
   for (const p of lib.loadPlans(loc.root).plans.filter(x => !x.missing && x.path !== 'PLAN.md')) watch(path.join(loc.root, p.path), false);
   fs.mkdirSync(path.join(loc.stateDir, 'sessions'), { recursive: true });
   watch(loc.stateDir, true);
@@ -391,10 +395,11 @@ function serve(loc, { port = PORT, tries = PORT_CHOSEN ? 1 : PORT_TRIES, runTest
       let input = {};
       try { input = JSON.parse(body || '{}'); } catch { return send(400, { ok: false, error: 'bad request' }); }
       const id = String(input.task || '');
-      if (!/^[a-z0-9][a-z0-9-]*$/i.test(id)) return send(400, { ok: false, error: 'no task' });
+      if (name !== 'requirements' && !/^[a-z0-9][a-z0-9-]*$/i.test(id)) return send(400, { ok: false, error: 'no task' });
       let out;
       try {
-        if (name === 'claim') out = actions.claim(loc, id);
+        if (name === 'requirements') out = requirements.create(loc.root);   // the template, never over an existing file
+        else if (name === 'claim') out = actions.claim(loc, id);
         else if (name === 'release') out = actions.release(loc, id);
         else return send(404, { ok: false, error: 'unknown action' });
       } catch (e) { return send(500, { ok: false, error: e.message }); }

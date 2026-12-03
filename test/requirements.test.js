@@ -1,0 +1,101 @@
+'use strict';
+/**
+ * REQUIREMENTS.md on the board: which sections are written, whether it is ready for planning, the template, and the
+ * one action that writes it (only when there is no file yet).
+ */
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawnSync } = require('child_process');
+const lib = require('../lib');
+const board = require('../board');
+const req = require('../requirements');
+
+function repo() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aip-req-'));
+  const g = a => spawnSync('git', a, { cwd: dir, encoding: 'utf8' });
+  g(['init', '-q']); g(['config', 'user.email', 't@example.com']); g(['config', 'user.name', 't']);
+  fs.writeFileSync(path.join(dir, 'PLAN.md'), '# shop\n');
+  g(['add', '.']); g(['commit', '-q', '-m', 'first']);
+  return dir;
+}
+
+test('the template alone: six sections, none written, the example counts for nothing, not ready', () => {
+  const r = req.parse(req.TEMPLATE);
+  assert.equal(r.total, 6);
+  assert.equal(r.written, 0);
+  assert.equal(r.ready, false);
+  assert.ok(r.example && r.example.line > 1);
+  assert.deepEqual(r.sections.map(x => x.line !== null), [true, true, true, true, true, true]);
+  assert.equal(r.sections.find(x => x.key === 'tech').optional, true);
+  assert.deepEqual(r.other, []);
+});
+
+test('sections 1 and 3 written: ready; comments and rules are not text; headings found by number or by words', () => {
+  const text = [
+    '# Requirements: Order intake',
+    '## 1. Business goal and use case',
+    '<!-- why -->',
+    'Orders arrive as PDFs and are typed in by hand.',
+    '## Who uses it',
+    'Jane Doe, sales clerk.',
+    '## 3) Input and output',
+    '- Input: a PDF by mail',
+    '- Output: an order',
+    '## 6. Done when',
+    '<!-- checks -->',
+    '---',
+    '## Rollout',
+    'Later.',
+    '## Example (delete me)',
+    '### Business goal and use case',
+    'Company X ...',
+  ].join('\r\n');
+  const r = req.parse(text);
+  assert.equal(r.title, 'Order intake');
+  const by = Object.fromEntries(r.sections.map(x => [x.key, x]));
+  assert.equal(by.goal.written, true);
+  assert.equal(by.goal.line, 2);
+  assert.equal(by.persona.heading, 'Who uses it');
+  assert.equal(by.io.words, 8);
+  assert.equal(by.done.written, false, 'a comment and a rule are no text');
+  assert.equal(by.constraints.line, null, 'a section without a heading is missing');
+  assert.equal(r.ready, true);
+  assert.deepEqual(r.other.map(o => o.title), ['Rollout']);
+  assert.equal(r.example.line, 15);
+});
+
+test('the board carries REQUIREMENTS.md, or the template when there is none', () => {
+  const dir = repo();
+  let s = board.build(lib.locate(dir));
+  assert.equal(s.requirements.exists, false);
+  assert.match(s.requirements.template, /## 3\. Input and output/);
+  fs.writeFileSync(path.join(dir, 'REQUIREMENTS.md'), '# Requirements: X\n## 1. Business goal and use case\nWhy.\n## 3. Input and output\nIn, out.\n');
+  s = board.build(lib.locate(dir));
+  assert.equal(s.requirements.exists, true);
+  assert.equal(s.requirements.ready, true);
+  assert.equal(s.requirements.written, 2);
+  assert.match(s.requirements.markdown, /In, out\./);
+  assert.equal(s.requirements.template, undefined);
+});
+
+test('creating REQUIREMENTS.md writes the template once and never over an existing file', async () => {
+  const dir = repo();
+  const { server, url } = await board.serve(lib.locate(dir), { port: 0, open: false });
+  try {
+    const token = (await (await fetch(url + '/')).text()).match(/name="agentviz-token" content="([^"]+)"/)[1];
+    const post = t => fetch(url + '/api/requirements', { method: 'POST', headers: { 'content-type': 'application/json', 'x-agentviz-token': t }, body: '{}' });
+    assert.equal((await post('wrong')).status, 403);
+    assert.equal(fs.existsSync(path.join(dir, 'REQUIREMENTS.md')), false);
+    const first = await post(token);
+    assert.equal(first.status, 200);
+    assert.equal(fs.readFileSync(path.join(dir, 'REQUIREMENTS.md'), 'utf8'), req.TEMPLATE);
+    fs.writeFileSync(path.join(dir, 'REQUIREMENTS.md'), 'mine');
+    const again = await post(token);
+    assert.equal(again.status, 409);
+    assert.match((await again.json()).error, /exists already/);
+    assert.equal(fs.readFileSync(path.join(dir, 'REQUIREMENTS.md'), 'utf8'), 'mine');
+  } finally { server.close(); }
+});

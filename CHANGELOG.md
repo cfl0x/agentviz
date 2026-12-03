@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.1: Requirements on the board, the map as a page
+
+- A Requirements page: REQUIREMENTS.md rendered, which of its six sections are written or missing, and what each one asks. Create it from the template, edit a section in the editor, review the gaps with Claude, and send it to planning as one PLAN.md, sub-plans per folder, or a split the agent proposes.
+- The map has its own place in the navigation (key m).
+
 ## 1.3.0: A calmer board, sample data, and the next free port
 
 - A calmer, native look: the system font, soft surfaces instead of outlines, a translucent sidebar, rounder bars and tags. No external fonts or libraries.

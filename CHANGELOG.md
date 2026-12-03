@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.4: Consolidated views for better oversight
+
+- Four pages instead of seven: the dashboard (which agents work on what, and agents, lines, idle time and tokens over the day by the hour and over the week), Plans (all plans at a glance, each one in detail with its components and tasks by phase), the map, and requirements.
+- Time agents wait for their person is called idle time.
+- Input and output tokens per hour and per day. Removed: the tasks board, Today, the per-day tables and rankings.
+
 ## 1.3.3: The VS Code extension's README and licence
 
 - The extension's README describes the current board (requirements, resume, theme switch) and carries the licence; the package now includes the LICENSE file.

@@ -4,13 +4,13 @@ See what your coding agents actually do.
 
 For repositories where several Claude Code sessions work at once: one shared plan, no agent in another's files, finished work backed by evidence, and one live board.
 
-![The board's overview: agents at work, lines written, agent hours, the plan](docs/overview.png)
+![The dashboard: agents at work, lines, agent hours and tokens, the day and the week](docs/dashboard.png)
 
 - **From idea to plan.** Write the idea in `REQUIREMENTS.md`; the board shows which parts are missing, has an agent review the gaps with you, and sends it to planning: one `PLAN.md` or sub-plans per folder.
 - **One plan.** `PLAN.md` holds the components of the system, the files each owns and their tasks. Agents keep it current.
 - **Claims.** An agent marks a task `[~]` before it edits a component's files; other sessions see the claim and are kept out.
 - **Evidence.** Every `[x]` cites files and tests; `agentviz check` turns a tick whose evidence is gone into `[!]`.
-- **The board.** Who does what right now, who waits for you, lines written, agent hours, tokens and cost, the plan per component and as a map.
+- **The board.** Four pages: the dashboard (which agents work on what right now, agents, lines, idle time and tokens over the day and the week), all plans with each one in detail by phase, the map of the components, and the requirements.
 
 No dependencies. Node 20+, git, Claude Code.
 
@@ -43,9 +43,9 @@ With the copy in `.agentviz/`, call `node .agentviz/cli.js …` instead. `check`
 
 Open `board.html?demo=1` to see the board with sample data.
 
-| Requirements | Dashboard | Map |
+| Plans | Map | Requirements |
 | --- | --- | --- |
-| ![Requirements: the sections written and missing, review and planning](docs/requirements.png) | ![Dashboard: lines, agent hours, tasks and tokens per day](docs/dashboard.png) | ![Map: components along their dependency edges](docs/map.png) |
+| ![A plan in detail: its components with the tasks by phase](docs/plan.png) | ![Map: components along their dependency edges](docs/map.png) | ![Requirements: the sections written and missing, review and planning](docs/requirements.png) |
 
 **In VS Code:** the extension in [vscode/](vscode/) shows the board in an editor tab, waiting agents in the status bar, and hands a task's brief to Claude Code. Get the `.vsix` from the [latest release](https://github.com/cfl0x/agentviz/releases/latest).
 

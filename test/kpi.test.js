@@ -71,4 +71,7 @@ test('lines written come from the edits that did not fail; busy runs from a prom
   assert.equal(fig.byAgent.L.added, 5);
   assert.equal(fig.byAgent.L.busy, 15 * min);
   assert.equal(fig.byAgent.L.wait, 35 * min);
+  assert.equal(fig.hours.length, 24);
+  assert.equal(fig.days[fig.days.length - 1].agents, 1, 'one agent worked today');
+  assert.ok(fig.hours.reduce((n, h) => n + h.agents, 0) >= 1, 'the hours it was active count it');
 });

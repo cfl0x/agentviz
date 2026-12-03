@@ -205,6 +205,8 @@ function figures({ root, sessions, events, tasks, now = Date.now(), days = 60, c
   const t0 = now - RECENT_BINS * RECENT_STEP;
   const recent = Array.from({ length: RECENT_BINS }, (_, i) => ({ at: t0 + i * RECENT_STEP, added: 0, removed: 0, busy: 0, waiting: 0 }));
   const dayStart = new Date(now); dayStart.setHours(0, 0, 0, 0);
+  // today by the hour: agents active in it, and the tokens read (new input and cache writes) and written
+  const hours = Array.from({ length: 24 }, (_, i) => ({ at: +dayStart + i * 3600e3, agents: 0, input: 0, output: 0 }));
   for (const s of sessions) {
     if (!s.file) continue;
     const answers = answersOf(s.file).filter(a => a.at && a.at >= since);
@@ -235,6 +237,8 @@ function figures({ root, sessions, events, tasks, now = Date.now(), days = 60, c
     for (const [a, b] of busy) { a0.busy += b - a; perDay(a, b, a0.busyDays); perDay(a, b, busyDays); }
     for (const [a, b] of waits) { a0.wait += b - a; perDay(a, b, a0.waitDays); perDay(a, b, waitDays); }
     for (const bin of recent) { const end = bin.at + RECENT_STEP; if (busy.some(([a, b]) => a < end && b > bin.at)) bin.busy++; else if (waits.some(([a, b]) => a < end && b > bin.at)) bin.waiting++; }
+    for (const h of hours) { const end = h.at + 3600e3; if (h.at <= now && (busy.some(([a, b]) => a < end && b > h.at) || answers.some(a => a.at >= h.at && a.at < end))) h.agents++; }
+    for (const a of answers) if (a.at >= +dayStart) { const h = hours[Math.min(23, Math.floor((a.at - +dayStart) / 3600e3))]; h.input += a.input + a.cacheWrite; h.output += a.output; }
     const todayBusy = clip(busy, +dayStart, now), todayWaits = clip(waits, +dayStart, now);
     if (todayBusy.length || todayWaits.length) timeline.push({ session: s.id, agent: s.agent, name: s.name, parent: s.parent || null, subagentType: s.subagentType || null, description: s.description || null, spans: todayBusy, waits: todayWaits });
     for (const a of answers) {
@@ -276,6 +280,8 @@ function figures({ root, sessions, events, tasks, now = Date.now(), days = 60, c
   for (const t of tasks) if (t.tick && t.tick.at >= since && !events.some(e => e.type === 'status' && e.task === t.id && e.status === 'done')) { const d = day(t.tick.at); done[d] = (done[d] || 0) + 1; }
   if (!cache.git || now - cache.git.at > 60e3) cache.git = { at: now, days: gitDays(root, days, now) };
   const dayList = Array.from({ length: days }, (_, i) => day(now - (days - 1 - i) * 86400e3));
+  // agents that worked (or answered) on a day
+  const agentsOn = d => Object.values(byAgent).filter(a => (a.busyDays?.[d] || 0) > 0 || (a.days?.[d] || 0) > 0).length;
   // tokens per finished task: the fresh tokens of the tasks that got finished, over how many
   const finishedTasks = tasks.filter(t => t.stage === 'done' && byTask[t.id]);
   const perTask = finishedTasks.length ? finishedTasks.reduce((s, t) => s + byTask[t.id].fresh, 0) / finishedTasks.length : null;
@@ -285,11 +291,11 @@ function figures({ root, sessions, events, tasks, now = Date.now(), days = 60, c
 
   return {
     // written/erased: lines the agents wrote and removed; added/removed/commits: what git holds
-    days: dayList.map(d => ({ day: d, written: Math.round(lineDays[d]?.added || 0), erased: Math.round(lineDays[d]?.removed || 0), busy: busyDays[d] || 0, wait: waitDays[d] || 0, tokens: byDay[d]?.fresh || 0, output: byDay[d]?.output || 0, cacheRead: byDay[d]?.cacheRead || 0, answers: byDay[d]?.answers || 0, cost: byDay[d]?.cost || 0, done: done[d] || 0, commits: cache.git.days[d]?.commits || 0, added: cache.git.days[d]?.added || 0, removed: cache.git.days[d]?.removed || 0 })),
+    days: dayList.map(d => ({ day: d, written: Math.round(lineDays[d]?.added || 0), erased: Math.round(lineDays[d]?.removed || 0), busy: busyDays[d] || 0, wait: waitDays[d] || 0, agents: agentsOn(d), tokens: byDay[d]?.fresh || 0, output: byDay[d]?.output || 0, cacheRead: byDay[d]?.cacheRead || 0, answers: byDay[d]?.answers || 0, cost: byDay[d]?.cost || 0, done: done[d] || 0, commits: cache.git.days[d]?.commits || 0, added: cache.git.days[d]?.added || 0, removed: cache.git.days[d]?.removed || 0 })),
     total: { ...total, hit: hit(total) }, today: { ...todayT, hit: hit(todayT) },
     byAgent, byTask, byPlan, byModel,
     tokensPerFinishedTask: perTask, costPerFinishedTask: costPerTask, linesPerFinishedTask: linesPerTask, pricesAsOf: '2026-11-03', leadTimeMedian: median(lead), leadTimes: lead, rework,
-    recent: { step: RECENT_STEP, bins: recent }, timeline, log: log.sort((a, b) => a.at - b.at),
+    recent: { step: RECENT_STEP, bins: recent }, hours, timeline, log: log.sort((a, b) => a.at - b.at),
   };
 }
 

@@ -273,3 +273,23 @@ test('subagents: nested under their session, no conflict with their parent, a co
   assert.ok(file, 'two sibling subagents in one file');
   assert.equal(s.capacity.running, 2);
 });
+
+test('a taken port: the default one moves on to the next free port, a chosen one fails', async () => {
+  const net = require('net');
+  const dir = repo();
+  const blocker = net.createServer();
+  await new Promise(res => blocker.listen(0, '127.0.0.1', res));
+  const taken = blocker.address().port;
+  try {
+    const { server, url } = await board.serve(lib.locate(dir), { port: taken, tries: 20, open: false });
+    try {
+      const got = Number(new URL(url).port);
+      assert.ok(got > taken && got <= taken + 19, `took ${got} after ${taken}`);
+      assert.equal((await fetch(url + '/api/state')).status, 200);
+      // an http server carries one listener of its own
+      assert.equal(server.listenerCount('listening'), require('http').createServer().listenerCount('listening'), 'the failed attempt left no listener behind');
+      assert.equal(server.listenerCount('error'), 1);
+    } finally { await new Promise(res => server.close(res)); }
+    await assert.rejects(board.serve(lib.locate(dir), { port: taken, tries: 1, open: false }), e => e.code === 'EADDRINUSE');
+  } finally { blocker.close(); }
+});

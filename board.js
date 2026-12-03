@@ -35,6 +35,9 @@ const args = process.argv.slice(2);
 const flag = n => args.includes(n);
 const opt = (n, d) => { const i = args.indexOf(n); return i >= 0 && args[i + 1] ? args[i + 1] : d; };
 const PORT = Number(opt('--port', process.env.AGENTVIZ_PORT || 5340));
+// a port you chose is taken as given; the default one moves on to the next free port
+const PORT_CHOSEN = flag('--port') || !!process.env.AGENTVIZ_PORT;
+const PORT_TRIES = 20;
 const RUN_TESTS = flag('--tests');
 const ACTIVITY_WINDOW_MS = 24 * 3600e3;
 
@@ -319,7 +322,7 @@ function build(loc, { runTests = false, now = Date.now(), gitCache = {}, tickCac
 
 // ---------- server ----------
 
-function serve(loc, { port = PORT, runTests = RUN_TESTS, open = flag('--open'), log = false } = {}) {
+function serve(loc, { port = PORT, tries = PORT_CHOSEN ? 1 : PORT_TRIES, runTests = RUN_TESTS, open = flag('--open'), log = false } = {}) {
   const page = path.join(__dirname, 'board.html');
   // actions change PLAN.md and start processes: only the page this server served may call them (a token in the page,
   // a localhost Host header against DNS rebinding, a same-origin Origin against other sites)
@@ -406,10 +409,29 @@ function serve(loc, { port = PORT, runTests = RUN_TESTS, open = flag('--open'), 
   const close = server.close.bind(server);
   server.close = cb => { shutdown(); if (server.closeAllConnections) server.closeAllConnections(); return close(cb); };
   return new Promise((resolve, reject) => {
-    server.on('error', reject);
-    server.listen(port, '127.0.0.1', () => {
+    // a taken port: try the next one, up to `tries` ports (port 0 lets the system choose and never needs it)
+    // each attempt removes its own pair of listeners, so a failed one cannot fire when a later one succeeds
+    const attempt = (p, left) => {
+      const ok = () => {
+        server.removeListener('error', failed);
+        server.on('error', e => process.stderr.write(`board: ${e.message}\n`));
+        listening();
+      };
+      const failed = e => {
+        server.removeListener('listening', ok);
+        if (e.code === 'EADDRINUSE' && left > 1 && p) return attempt(p + 1, left - 1);
+        shutdown();
+        e.ports = [port, p];
+        reject(e);
+      };
+      server.once('error', failed);
+      server.once('listening', ok);
+      server.listen(p, '127.0.0.1');
+    };
+    const listening = () => {
       const url = `http://localhost:${server.address().port}`;
       if (log) {
+        if (port && server.address().port !== port) console.log(`port ${port} is in use; the board took the next free one`);
         console.log(`agentviz · ${state.repo} · ${url}`);
         if (open) {
           const cp = require('child_process');
@@ -418,7 +440,8 @@ function serve(loc, { port = PORT, runTests = RUN_TESTS, open = flag('--open'), 
         }
       }
       resolve({ server, url, refresh });
-    });
+    };
+    attempt(port, Math.max(1, tries));
   });
 }
 
@@ -426,7 +449,11 @@ function serve(loc, { port = PORT, runTests = RUN_TESTS, open = flag('--open'), 
 function start() {
   const loc = lib.locate(process.cwd());
   if (!loc) { console.error('not inside a git repository'); process.exit(2); }
-  return serve(loc, { log: true }).catch(e => { console.error(e.code === 'EADDRINUSE' ? `port ${PORT} is in use; pass --port <n>` : e.message); process.exit(1); });
+  return serve(loc, { log: true }).catch(e => {
+    const [from, to] = e.ports || [PORT, PORT];
+    console.error(e.code !== 'EADDRINUSE' ? e.message : from === to ? `port ${from} is in use; pass another --port <n>` : `ports ${from} to ${to} are in use; pass a free one with --port <n>`);
+    process.exit(1);
+  });
 }
 
 if (require.main === module) start();

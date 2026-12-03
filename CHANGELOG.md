@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.0: A calmer board, sample data, and the next free port
+
+- A calmer, native look: the system font, soft surfaces instead of outlines, a translucent sidebar, rounder bars and tags. No external fonts or libraries.
+- Opened as a file or before its server answers, the board says how to start it instead of showing empty boxes. `board.html?demo=1` shows sample data.
+- `agentviz board` takes the next free port when 5340 is busy; a port you choose stays as given.
+- A calmer dark theme; agent tags on the map are readable again.
+- A short README with screenshots.
+
 ## 1.2.0: Sub-plans, a visual board of output and agent time, and AgentViz in VS Code
 
 **Sub-plans**

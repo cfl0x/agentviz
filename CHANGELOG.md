@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.3: The VS Code extension's README and licence
+
+- The extension's README describes the current board (requirements, resume, theme switch) and carries the licence; the package now includes the LICENSE file.
+
 ## 1.3.2: Resume opens the session, a light/dark switch, better advice
 
 - Requirements: sections are matched by their heading, not by their number, so a file numbered its own way ("3. Scope") keeps its sections apart.

@@ -27,6 +27,7 @@ const { spawnSync } = require('child_process');
 const lib = require('./lib');
 const check = require('./check');
 const activity = require('./activity');
+const kpi = require('./kpi');
 const actions = require('./actions');
 const crypto = require('crypto');
 
@@ -68,11 +69,12 @@ function lastCommitFor(root, files) {
  * The commit that last ticked each task: one `git log -p` over PLAN.md, newest first. A commit counts for a task when it
  * adds the task's line as [x] and either removes it with another status or adds the task new. Cached per HEAD.
  */
-function tickCommits(root, cache) {
+function tickCommits(root, cache, files = ['PLAN.md']) {
   const head = git(root, ['rev-parse', 'HEAD']).trim();
   if (!head) return {};
-  if (cache.head === head && cache.ticks) return cache.ticks;
-  const out = git(root, ['log', '-n', '500', '--format=%x1e%h%x1f%ct%x1f%s', '-p', '--unified=0', '--no-color', '--', 'PLAN.md']);
+  const key = head + '|' + files.join('|');
+  if (cache.head === key && cache.ticks) return cache.ticks;
+  const out = git(root, ['log', '-n', '500', '--format=%x1e%h%x1f%ct%x1f%s', '-p', '--unified=0', '--no-color', '--', ...files]);
   const ticks = {};
   const LINE = /^([+-])\s*[-*]\s+\[( |x|X|~|!)\]\s+.*?\{#([a-z0-9][a-z0-9-]*)\}\s*$/gim;
   for (const chunk of out.split('\x1e').slice(1)) {
@@ -82,7 +84,7 @@ function tickCommits(root, cache) {
     for (const m of chunk.slice(nl < 0 ? chunk.length : nl).matchAll(LINE)) (m[1] === '+' ? added : removed)[m[3]] = m[2].toLowerCase();
     for (const [id, ch] of Object.entries(added)) if (ch === 'x' && !ticks[id] && removed[id] !== 'x') ticks[id] = { hash, at: Number(ct) * 1000, subject };
   }
-  cache.head = head; cache.ticks = ticks;
+  cache.head = key; cache.ticks = ticks;
   return ticks;
 }
 
@@ -171,20 +173,20 @@ function sessionName(transcriptPath, sessionId) {
 
 function build(loc, { runTests = false, now = Date.now(), gitCache = {}, tickCache = {} } = {}) {
   const { root, stateDir } = loc;
-  let planText = '';
-  try { planText = fs.readFileSync(path.join(root, 'PLAN.md'), 'utf8'); } catch { /* no plan */ }
-  const plan = lib.parsePlan(planText);
+  // PLAN.md and every sub-plan it lists under `## plans`
+  const plan = lib.loadPlans(root);
+  const planFiles = new Set(plan.plans.filter(p => !p.missing).map(p => p.path));
   const events = lib.readEvents(stateDir, now);
   const view = lib.reduce(events, now);
   const compOf = f => lib.componentsOf(plan, f);
 
   // tasks by component with evidence
   const evidence = check.checkEvidence(root, plan, { runTests });
-  const ticks = tickCommits(root, tickCache);
+  const ticks = tickCommits(root, tickCache, planFiles.size ? [...planFiles] : ['PLAN.md']);
   const tasks = plan.tasks.map(t => {
     const last = view.statuses[t.id];
     const task = {
-      id: t.id, title: t.title, component: t.component, status: t.status, tech: t.tech, by: t.by, from: t.from || '', horizon: t.horizon || '', check: t.check, line: t.line + 1,
+      id: t.id, title: t.title, component: t.component, plan: t.plan, status: t.status, tech: t.tech, by: t.by, from: t.from || '', horizon: t.horizon || '', check: t.check, line: t.line + 1,
       problems: evidence[t.id] ? evidence[t.id].problems : [],
       refs: evidence[t.id] ? evidence[t.id].refs : check.evidenceOf(t.tech).map(e => ({ token: e.token, path: e.path, file: null, from: e.from, to: e.to })),
       claim: last?.status === 'active' ? last : null,
@@ -226,6 +228,7 @@ function build(loc, { runTests = false, now = Date.now(), gitCache = {}, tickCac
       description: info?.description || null, works: [...new Set(works)],
       name: s.parent ? s.subagentType || info?.type || (s.worktree ? `worktree ${s.worktree}` : null) : act?.title || sessionName(s.transcript, s.id), alive: finished ? false : s.alive, ended: s.ended || finished, state: st, lastAt: s.lastAt, transcript,
       activity: act ? { kind: act.kind, text: act.text, at: act.at, tool: act.tool || null } : null,
+      file: tfile || null,   // its transcript, for the token figures
       branch: act?.branch || null, cwd: act?.cwd || null, version: act?.cwd ? activity.projectVersion(act.cwd, null) : null,
       files: [...s.files].filter(([, at]) => now - at < ACTIVITY_WINDOW_MS).sort((a, b) => b[1] - a[1]).map(([file, at]) => ({ file, at, components: compOf(file) })),
       components: [...s.components], planned: [...s.planned],
@@ -260,7 +263,7 @@ function build(loc, { runTests = false, now = Date.now(), gitCache = {}, tickCac
   }
   for (const s of live) {
     if (s.human) continue;
-    const outside = s.files.filter(f => now - f.at < lib.LEASE_MS && !f.components.length && f.file !== 'PLAN.md');
+    const outside = s.files.filter(f => now - f.at < lib.LEASE_MS && !f.components.length && !planFiles.has(f.file) && f.file !== 'PLAN.md');
     if (outside.length) conflicts.push({ kind: 'outside', severity: 'low', agents: [s.agent], files: outside.map(f => f.file), text: `${s.agent} changes ${outside.length === 1 ? outside[0].file : `${outside.length} files`} that no component of the plan owns` });
   }
   for (const r of view.released) conflicts.push({ kind: 'released', severity: 'low', agents: [r.by], task: r.task, text: `#${r.task} fell back: ${r.by} ${r.reason}` });
@@ -272,8 +275,8 @@ function build(loc, { runTests = false, now = Date.now(), gitCache = {}, tickCac
     if (!(key in gitCache)) gitCache[key] = lastCommitFor(root, c.files);
     const touchedAt = Math.max(0, ...sessions.flatMap(s => s.files.filter(f => f.components.includes(c.id)).map(f => f.at)));
     return {
-      id: c.id, title: c.title, tech: plan.tasks.length ? (planText.match(new RegExp(`\\{#${c.id}\\}\\s*\\n\\s*tech:\\s*(.*)`)) || [])[1] || '' : '',
-      files: c.files, needs: planNeeds(planText, c.id, 'needs'), links: planNeeds(planText, c.id, 'links'),
+      id: c.id, title: c.title, plan: c.plan, tech: c.tech || '',
+      files: c.files, needs: c.needs || [], links: c.links || [],
       counts: { done: ts.filter(t => t.status === 'done').length, active: ts.filter(t => t.status === 'active').length, blocked: ts.filter(t => t.status === 'blocked').length, open: ts.filter(t => t.status === 'pending').length, planned: ts.filter(t => t.stage === 'planned').length, roadmap: ts.filter(t => t.stage === 'roadmap').length, total: ts.length },
       agents: live.filter(s => s.files.some(f => f.components.includes(c.id) && now - f.at < lib.LEASE_MS) || s.claims.some(k => ts.some(t => t.id === k))).map(s => s.agent),
       claims: ts.filter(t => t.claim).map(t => ({ task: t.id, by: t.claim.by })),
@@ -284,30 +287,34 @@ function build(loc, { runTests = false, now = Date.now(), gitCache = {}, tickCac
     };
   });
 
-  const knownSessions = new Set(Object.keys(view.sessions));
-  const launches = actions.pendingLaunches(stateDir, knownSessions, now);
   if (!('repoInfo' in tickCache) || now - tickCache.repoInfo.at > 15e3) {
     tickCache.repoInfo = { at: now, branch: git(root, ['rev-parse', '--abbrev-ref', 'HEAD']).trim() || null, version: activity.projectVersion(root, root), owner: actions.ownerName(root) };
   }
+  const STAGES = ['done', 'active', 'blocked', 'planned', 'roadmap'];
   const summary = { total: tasks.length };
-  for (const k of ['done', 'active', 'blocked', 'planned', 'roadmap']) summary[k] = tasks.filter(t => t.stage === k).length;
+  for (const k of STAGES) summary[k] = tasks.filter(t => t.stage === k).length;
+  // each plan file with its own counts: a repository split into sub-plans reads as one plan with parts
+  const plans = plan.plans.map(p => {
+    const ts = tasks.filter(t => t.plan === p.path);
+    const counts = { total: ts.length };
+    for (const k of STAGES) counts[k] = ts.filter(t => t.stage === k).length;
+    return { path: p.path, dir: p.dir, title: p.title, parent: p.parent, depth: p.depth, missing: p.missing, components: components.filter(c => c.plan === p.path).length, counts };
+  });
   if (!('web' in tickCache)) tickCache.web = webOf(root);
   const editor = (process.env.AGENTVIZ_EDITOR || 'vscode').trim();
 
   return {
     at: now, repo: path.basename(root), root, planPath: path.join(root, 'PLAN.md'), leaseMs: lib.LEASE_MS, testsRun: runTests,
-    branch: tickCache.repoInfo.branch, version: tickCache.repoInfo.version, owner: tickCache.repoInfo.owner, launches,
+    branch: tickCache.repoInfo.branch, version: tickCache.repoInfo.version, owner: tickCache.repoInfo.owner,
     actions: process.env.AGENTVIZ_ACTIONS !== 'off',
     web: tickCache.web, editor: /^(none|off|)$/i.test(editor) ? null : editor.replace(/[^a-z0-9+.-]/gi, ''),
     summary, capacity: capacity(components, tasks, live),
     components, tasks, sessions, changes, conflicts, locks: lib.locksOf(stateDir).filter(l => l.expiresAt > now),
-    decisions: (planText.split(/^## decisions\s*$/m)[1] || '').split('\n').filter(l => /^\s*[-*]\s+/.test(l)).map(l => l.replace(/^\s*[-*]\s+/, '')),
+    plans, duplicates: plan.duplicates, decisions: plan.decisions,
+    // tokens, cost, output and the day's timeline; who needs their person
+    kpi: kpi.figures({ root, sessions, events, tasks, now, cache: tickCache.kpi = tickCache.kpi || {} }),
+    attention: kpi.attention(sessions, now),
   };
-}
-
-function planNeeds(text, id, key) {
-  const m = text.match(new RegExp(`\\{#${id}\\}\\s*\\n(?:[a-z]+:.*\\n)*?${key}:\\s*\\[([^\\]]*)\\]`));
-  return m ? m[1].split(',').map(s => s.trim()).filter(Boolean) : [];
 }
 
 // ---------- server ----------
@@ -341,7 +348,9 @@ function serve(loc, { port = PORT, runTests = RUN_TESTS, open = flag('--open'), 
   const schedule = why => { clearTimeout(timer); timer = setTimeout(() => refresh(why), 300); };
   const watchers = [];
   const watch = (p, recursive) => { try { watchers.push(fs.watch(p, { recursive }, () => schedule(p))); } catch { /* not there yet */ } };
+  // PLAN.md and its sub-plans; a sub-plan added later is seen by the 5 s poll
   watch(path.join(loc.root, 'PLAN.md'), false);
+  for (const p of lib.loadPlans(loc.root).plans.filter(x => !x.missing && x.path !== 'PLAN.md')) watch(path.join(loc.root, p.path), false);
   fs.mkdirSync(path.join(loc.stateDir, 'sessions'), { recursive: true });
   watch(loc.stateDir, true);
   const poll = setInterval(() => refresh('poll'), 5000).unref();
@@ -384,7 +393,6 @@ function serve(loc, { port = PORT, runTests = RUN_TESTS, open = flag('--open'), 
       try {
         if (name === 'claim') out = actions.claim(loc, id);
         else if (name === 'release') out = actions.release(loc, id);
-        else if (name === 'start') out = actions.start(loc, id, { brief: String(input.brief || '').slice(0, 20000), worktree: !!input.worktree, launch: input.launch !== false });
         else return send(404, { ok: false, error: 'unknown action' });
       } catch (e) { return send(500, { ok: false, error: e.message }); }
       refresh('action');

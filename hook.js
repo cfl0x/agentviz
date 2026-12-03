@@ -68,9 +68,12 @@ function postToolHookMissing(root) {
   return true;
 }
 
+/** PLAN.md and every sub-plan it lists under `## plans`, as one plan. */
 function planOf(root) {
-  try { return lib.parsePlan(fs.readFileSync(path.join(root, 'PLAN.md'), 'utf8')); } catch { return { components: [], tasks: [] }; }
+  try { return lib.loadPlans(root); } catch { return { plans: [], components: [], tasks: [] }; }
 }
+/** The plan file that holds a component (PLAN.md, or the sub-plan it is written in). */
+const planFileOf = (plan, comps) => plan.components.find(c => comps.includes(c.id))?.plan || 'PLAN.md';
 
 function othersSummary(view, self, now) {
   const lines = [];
@@ -165,7 +168,8 @@ function main() {
       if (!r.ok) refuse(`The deployment is locked by ${r.holder.agent} (since ${ago(now - r.holder.at)}, expires in ${ago(r.holder.expiresAt - now)}): ${r.holder.note}\nWait for it to finish, then retry. Two deployments into the same target at once break each other.`);
       return;
     }
-    if (!rel || rel === 'PLAN.md') return;
+    // the plan files (PLAN.md and its sub-plans) are everybody's: never refused
+    if (!rel || rel === 'PLAN.md' || (/(^|\/)PLAN\.md$/i.test(rel) && lib.isPlanFile(root, rel))) return;
     const view = lib.reduce(lib.readEvents(stateDir, now), now);
     for (const s of Object.values(view.sessions)) {
       // the agent itself and its family (a parent and its subagents) never block each other
@@ -181,7 +185,8 @@ function main() {
       const comps = lib.componentsOf(plan, rel);
       if (comps.length && !view.claims.some(c => lib.related(c.session, session) && comps.includes(c.component))) {
         const open = plan.tasks.filter(t => comps.includes(t.component) && t.status === 'pending').slice(0, 5).map(t => `  - #${t.id} ${t.title}`);
-        refuse(`${rel} belongs to component #${comps.join(', #')}, and you hold no task of it. Claim before you edit: in PLAN.md mark the task you are working on [~], add an indented "by: ${agent}" line under it, save PLAN.md, then retry this edit.\n${open.length ? `Open tasks there:\n${open.join('\n')}\n` : 'No open task there: add one under that component first.\n'}${postToolHookMissing(root) ? 'If you did mark a task [~] and still land here: agentviz is not registered for PostToolUse in .claude/settings.json, so the claim is never recorded. Run `agentviz init` (or add the PostToolUse hook for Edit|Write|MultiEdit|NotebookEdit|Bash next to the PreToolUse one).\n' : ''}(AGENTVIZ_REQUIRE_CLAIM=warn only reminds after the edit.)`);
+        const pf = planFileOf(plan, comps);
+        refuse(`${rel} belongs to component #${comps.join(', #')}, and you hold no task of it. Claim before you edit: in ${pf} mark the task you are working on [~], add an indented "by: ${agent}" line under it, save ${pf}, then retry this edit.\n${open.length ? `Open tasks there:\n${open.join('\n')}\n` : 'No open task there: add one under that component first.\n'}${postToolHookMissing(root) ? 'If you did mark a task [~] and still land here: agentviz is not registered for PostToolUse in .claude/settings.json, so the claim is never recorded. Run `agentviz init` (or add the PostToolUse hook for Edit|Write|MultiEdit|NotebookEdit|Bash next to the PreToolUse one).\n' : ''}(AGENTVIZ_REQUIRE_CLAIM=warn only reminds after the edit.)`);
       }
     }
     return;
@@ -189,8 +194,9 @@ function main() {
 
   if (kind === 'PostToolUse') {
     if (isDeploy) lib.releaseLock(stateDir, DEPLOY_LOCK, session);
-    // a shell command can change PLAN.md too (sed, a script): its status changes count like an Edit's
-    const planChanged = rel === 'PLAN.md' || ev.tool_name === 'Bash';
+    // a shell command can change PLAN.md too (sed, a script): its status changes count like an Edit's; a sub-plan is a
+    // plan file like PLAN.md
+    const planChanged = rel === 'PLAN.md' || ev.tool_name === 'Bash' || (!!rel && /(^|\/)PLAN\.md$/i.test(rel) && lib.isPlanFile(root, rel));
     if (!rel && !planChanged) { lib.append(stateDir, { ...base, type: 'heartbeat' }); return; }
     const plan = planOf(root);
     const notes = [];
@@ -220,7 +226,7 @@ function main() {
       const mine = view.sessions[session];
       const family = Object.values(view.sessions).filter(s => lib.related(s.id, session));
       if (components.length && mine && !components.some(c => family.some(s => s.planned.has(c)))) {
-        notes.push(`You changed ${rel} (#${components.join(', #')}) without a task of that component marked [~] by you in PLAN.md. Mark the task you are working on.`);
+        notes.push(`You changed ${rel} (#${components.join(', #')}) without a task of that component marked [~] by you in ${planFileOf(plan, components)}. Mark the task you are working on.`);
       }
     }
     lib.syncPlan(root, stateDir, now);

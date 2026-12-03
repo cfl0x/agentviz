@@ -1,5 +1,32 @@
 # Changelog
 
+## 1.2.0: Sub-plans, a visual board of output and agent time, and AgentViz in VS Code
+
+**Sub-plans**
+- PLAN.md can list PLAN.md files in subfolders under `## plans` (`- [Explorer app](app/PLAN.md)` or `- srv/`); sub-plans may list their own, four levels deep, each file once, nothing outside the repository. A sub-plan's `files:` and evidence paths are relative to its folder (a leading `/` means the repository root).
+- The hooks record claims and ticks in any sub-plan and never refuse a plan file; the claim guard names the plan file of the component. The sync writes statuses back into each plan file, `check --write` marks a failed tick in the file it is written in, tick commits are read from all plan files, and the board watches them. An id used in two plans is reported.
+- Component `tech:`, `needs:` and `links:` are read by the parser; decisions are collected from every plan.
+
+**The board, rebuilt**
+- Five pages with navigation on the left: Overview, Plan (bars per component, grouped by sub-plan), Tasks (by stage or as the map), Dashboard and Today. Light and dark in ASAPIO's colours; no logo, no icons, no ornament. It lays out by its own width, so it reads in half a screen or a VS Code editor.
+- Pictures before words. Overview: four tiles with a small chart each (agents at work, lines written today, agent hours today, the plan as a ring), a lane per agent across the day (busy, waiting for you, tasks finished), the last four hours as a live chart, and the busiest components.
+- Every agent shows its name and its id, the same everywhere: a session by its title (`Explorer rework #e46e`), a subagent by its brief, else its type (`general-purpose #a715`).
+- *Needs you*: agents waiting for their person, longest first, with *Resume*, and agents gone quiet while holding a task. The browser can notify you when an agent starts to wait.
+
+**Output, agent time, tokens and cost**
+- Lines written: what the agents' edits added and removed, read live from their transcripts (failed edits left out), per agent, task, plan and day, next to the lines committed to git.
+- Agent time: busy from a prompt to the end of the agent's turn, waiting for you from there to the next prompt (a pause over two hours is time away).
+- Tokens per answer from the Claude Code transcripts (read incrementally), attributed to agents, models, days, and to the task an agent held at the time (a subagent counts for its session's claim), and from there to plans.
+- An estimated cost at Claude API list prices, priced per answer by the model that wrote it; `AGENTVIZ_PRICES` replaces or adds prices.
+- Output: tasks finished per day, lines per finished task, time from claim to tick, rework (ticks that fell back), commits.
+- Dashboard over 7, 14 or 30 days against the period before: lines, agent hours, tasks and tokens per day, and who and where by lines, hours or tokens. Today shows every agent of the day as a lane and every change to the plan.
+
+**VS Code**
+- The AgentViz extension (in `vscode/`): the board in an editor tab, its server started with the workspace, a status bar item, notices when an agent starts to wait (the board's own list: a lead whose subagents still work does not wait), files opened in the editor, and *Open in Claude Code*: a new Claude Code conversation with the task's brief filled in.
+
+**Removed**
+- *Start agent* and its terminal launch: agents are started and steered in your own sessions; the board hands them the brief.
+
 ## 1.1.1: init registers its hooks next to the hooks of other tools
 
 **Fixed**

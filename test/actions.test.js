@@ -96,19 +96,6 @@ test('the owner claims a task on the board, an agent may take it over, the owner
   assert.equal(actions.claim(loc, 'ingest-history').ok, false, 'a done task cannot be claimed');
 });
 
-test('starting an agent writes its brief, records the launch and shows it as starting until the session appears', () => {
-  const dir = repo();
-  const loc = lib.locate(dir);
-  const r = actions.start(loc, 'engine-core', { brief: 'Take #engine-core.', worktree: true, launch: false });
-  assert.equal(r.ok, true); assert.equal(r.launched, false);
-  assert.match(r.command, /claude '-n' '#engine-core Run steps' '--session-id' '[0-9a-f-]{36}' '-w' 'agentviz-engine-core'/);
-  assert.equal(fs.readFileSync(r.brief, 'utf8'), 'Take #engine-core.\n');
-  const s = board.build(loc);
-  assert.deepEqual(s.launches.map(l => [l.task, l.session]), [['engine-core', r.session]]);
-  lib.append(loc.stateDir, { session: r.session, agent: lib.agentLabel(r.session), type: 'start' });
-  assert.equal(board.build(loc).launches.length, 0, 'once its session started, the launch is no longer pending');
-});
-
 test('the actions API answers only the page the server served', async () => {
   const dir = repo();
   const { server, url } = await board.serve(lib.locate(dir), { port: 0, open: false });

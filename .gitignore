@@ -1,3 +1,4 @@
 node_modules/
 .agentviz/
 demo/
+vscode/*.vsix

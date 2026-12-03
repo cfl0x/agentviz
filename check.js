@@ -36,8 +36,10 @@ function evidenceOf(tech) {
 }
 
 /** Resolves one token against the repository: full path, glob, or a unique-enough file name / path suffix. */
-function resolve(root, files, ev) {
-  const p = ev.path.replace(/^\.\//, '');
+function resolve(root, files, ev, dir = '') {
+  // a sub-plan cites paths relative to its own folder: try there first
+  if (dir && !ev.path.startsWith('/')) { const hit = resolve(root, files, { ...ev, path: `${dir}/${ev.path.replace(/^\.\//, '')}` }); if (hit) return hit; }
+  const p = ev.path.replace(/^\.?\//, '');
   if (/[*?]/.test(p)) { const re = lib.globToRe(p); const hits = files.filter(f => re.test(f)); return hits.length ? hits : null; }
   if (files.includes(p) || fs.existsSync(path.join(root, p))) return [p];
   const hits = files.filter(f => f === p || f.endsWith('/' + p));
@@ -61,7 +63,7 @@ function checkEvidence(root, plan, { runTests }) {
     const evidence = evidenceOf(t.tech);
     const refs = [];
     for (const ev of evidence) {
-      const hits = resolve(root, files, ev);
+      const hits = resolve(root, files, ev, t.plan ? path.posix.dirname(t.plan).replace(/^\.$/, '') : '');
       refs.push({ token: ev.token, path: ev.path, file: hits && hits.length === 1 && !/[*?]/.test(ev.path) ? hits[0] : null, from: ev.from, to: ev.to, found: !!hits });
       if (!hits) { problems.push(`${ev.path} not found`); continue; }
       if (ev.from && hits.length === 1) {
@@ -76,8 +78,18 @@ function checkEvidence(root, plan, { runTests }) {
   return results;
 }
 
-/** Applies the evidence result: [x] -> [!] with a check: line, and back when the check: line was ours. */
-function writeEvidence(planPath, results) {
+/**
+ * Applies the evidence result: [x] -> [!] with a check: line, and back when the check: line was ours. With `root`, each
+ * task is written into the plan file it comes from (PLAN.md or a sub-plan); without, everything goes to `planPath`.
+ */
+function writeEvidence(planPath, results, root = null) {
+  if (root) {
+    const byPlan = {};
+    for (const [id, r] of Object.entries(results)) (byPlan[r.task.plan || 'PLAN.md'] = byPlan[r.task.plan || 'PLAN.md'] || {})[id] = r;
+    let any = false;
+    for (const [rel, rs] of Object.entries(byPlan)) any = writeEvidence(path.join(root, rel), rs) || any;
+    return any;
+  }
   const lines = fs.readFileSync(planPath, 'utf8').split('\n');
   let changed = false;
   for (const { task: t, problems } of Object.values(results).sort((a, b) => b.task.line - a.task.line)) {
@@ -107,7 +119,8 @@ function main() {
   if (!loc) { console.error('not inside a git repository'); process.exit(2); }
   const { root, stateDir } = loc;
   const planPath = path.join(root, 'PLAN.md');
-  const plan = lib.parsePlan(fs.readFileSync(planPath, 'utf8'));
+  if (!fs.existsSync(planPath)) { console.error('no PLAN.md in this repository: run `agentviz init`'); process.exit(2); }
+  const plan = lib.loadPlans(root);
   const now = Date.now();
   const results = checkEvidence(root, plan, { runTests: args.has('--tests') });
   const failed = Object.values(results).filter(r => r.problems.length);
@@ -119,13 +132,15 @@ function main() {
     if (loose.length) unplanned.push({ agent: s.agent, alive: s.alive, components: loose, files: [...s.files.keys()].slice(-5) });
   }
   const locks = lib.locksOf(stateDir).filter(l => l.expiresAt > now);
-  const written = args.has('--write') ? writeEvidence(planPath, results) : false;
+  const written = args.has('--write') ? writeEvidence(planPath, results, root) : false;
   if (args.has('--write')) lib.syncPlan(root, stateDir, now);
 
   if (args.has('--json')) {
     console.log(JSON.stringify({ checked: Object.keys(results).length, failed: failed.map(r => ({ task: r.task.id, problems: r.problems })), unproven: unproven.map(r => r.task.id), claims: view.claims, released: view.released, unplanned, locks, written }, null, 2));
   } else {
     const out = [];
+    if (plan.plans.length > 1) out.push(`Plans: ${plan.plans.map(p => p.missing ? `${p.path} (missing)` : p.path).join(', ')}`);
+    if (plan.duplicates.length) out.push(`  ids used in more than one plan: #${plan.duplicates.join(', #')}; give each a unique id`);
     out.push(`Evidence: ${Object.keys(results).length} ticked tasks checked${args.has('--tests') ? ' (cited tests run)' : ''}, ${failed.length} failed, ${unproven.length} without evidence on the tech: line.`);
     for (const r of failed) out.push(`  [!] #${r.task.id}: ${r.problems.join('; ')}`);
     for (const r of unproven) out.push(`  [?] #${r.task.id}: ticked without a cited file`);
@@ -134,7 +149,7 @@ function main() {
     for (const r of view.released) out.push(`  released #${r.task} (${r.by}): ${r.reason}`);
     if (unplanned.length) { out.push('Changed without a claimed task:'); for (const u of unplanned) out.push(`  ${u.agent}${u.alive ? ' (live)' : ''}: #${u.components.join(', #')} — ${u.files.join(', ')}`); }
     if (locks.length) for (const l of locks) out.push(`Lock ${l.name}: ${l.agent} since ${new Date(l.at).toISOString().slice(11, 16)} UTC — ${l.note}`);
-    if (written) out.push('PLAN.md updated.');
+    if (written) out.push(plan.plans.length > 1 ? 'Plan files updated.' : 'PLAN.md updated.');
     else if (failed.length && !args.has('--write')) out.push('Run with --write to mark the failed ticks [!] in PLAN.md.');
     console.log(out.join('\n'));
   }

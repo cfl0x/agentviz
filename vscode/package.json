@@ -1,0 +1,69 @@
+{
+  "name": "agentviz-vscode",
+  "displayName": "AgentViz",
+  "description": "The AgentViz board of your coding agents inside VS Code: who works, who waits for you, and how far the plan has come. Open files and hand task briefs to Claude Code from the board.",
+  "version": "1.2.0",
+  "publisher": "cfl0x",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/cfl0x/agentviz"
+  },
+  "homepage": "https://github.com/cfl0x/agentviz#readme",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Visualization",
+    "Other"
+  ],
+  "keywords": [
+    "agents",
+    "claude-code",
+    "plan",
+    "board"
+  ],
+  "main": "./extension.js",
+  "activationEvents": [
+    "workspaceContains:PLAN.md"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "agentviz.openBoard",
+        "title": "Open Board",
+        "category": "AgentViz",
+        "icon": "$(pulse)"
+      },
+      {
+        "command": "agentviz.restartServer",
+        "title": "Restart Board Server",
+        "category": "AgentViz"
+      },
+      {
+        "command": "agentviz.showOutput",
+        "title": "Show Output",
+        "category": "AgentViz"
+      }
+    ],
+    "configuration": {
+      "title": "AgentViz",
+      "properties": {
+        "agentviz.openOnStartup": {
+          "type": "boolean",
+          "default": false,
+          "description": "Open the AgentViz board in an editor tab when a workspace with a PLAN.md opens."
+        },
+        "agentviz.notifyWaiting": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show a notification when an agent starts waiting for you (a question, a permission prompt, or its turn is over)."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "test": "node --test test",
+    "package": "npx -y @vscode/vsce package --no-dependencies --allow-missing-repository"
+  }
+}

@@ -66,26 +66,92 @@ const TASK_RE = /^(\s*[-*]\s+\[)( |x|X|~|I|i|!)(\]\s+(.+?)\s*\{#([a-z0-9][a-z0-9
 const FILES_RE = /^files:\s*\[([^\]]*)\]\s*$/i;
 const SUB_RE = /^\s+(tech|by|from|horizon|check):\s*(.*)$/i;
 
-/** Components (id, title, files) and tasks (id, component, status, tech, by, line index) of a PLAN.md text. */
+const COMP_RE = /^(tech|needs|links):\s*(.*)$/i;
+const list = s => (s.match(/^\[([^\]]*)\]\s*$/) || [null, s])[1].split(',').map(x => x.trim()).filter(Boolean);
+
+/**
+ * Components (id, title, files, tech, needs, links), tasks (id, component, status, tech, by, line index), the
+ * sub-plans listed under `## plans` ({ path, title }) and the lines under `## decisions` of one PLAN.md text.
+ */
 function parsePlan(text) {
   const lines = text.split('\n');
   const components = [];
   const tasks = [];
+  const plans = [];
+  const decisions = [];
   let comp = null;
   let task = null;
-  let inDecisions = false;
+  let section = null;   // 'decisions' | 'plans' | null
   lines.forEach((raw, i) => {
     const line = raw.replace(/\r$/, '');
-    if (/^##\s+decisions\s*$/i.test(line)) { inDecisions = true; comp = null; task = null; return; }
     let m;
-    if ((m = line.match(NODE_RE))) { inDecisions = false; comp = { id: m[2], title: m[1], files: [] }; components.push(comp); task = null; return; }
-    if (inDecisions) return;
+    if ((m = line.match(/^##\s+(decisions|plans)\s*$/i))) { section = m[1].toLowerCase(); comp = null; task = null; return; }
+    if ((m = line.match(NODE_RE))) { section = null; comp = { id: m[2], title: m[1], files: [], tech: '', needs: [], links: [] }; components.push(comp); task = null; return; }
+    if (/^##\s/.test(line)) { section = null; task = null; return; }   // another heading ends decisions / plans, as before it keeps the component
+    if (section === 'decisions') { if ((m = line.match(/^\s*[-*]\s+(.*)$/))) decisions.push(m[1]); return; }
+    if (section === 'plans') {
+      // - [Title](path/PLAN.md)   or   - path/PLAN.md   or   - path/ (a folder holding a PLAN.md)
+      if ((m = line.match(/^\s*[-*]\s+\[([^\]]+)\]\(([^)\s]+)\)/))) plans.push({ title: m[1].trim(), path: m[2] });
+      else if ((m = line.match(/^\s*[-*]\s+`?([^\s`]+)`?\s*$/))) plans.push({ title: null, path: m[1] });
+      return;
+    }
     if ((m = line.match(TASK_RE))) { task = { id: m[5], title: m[4], component: comp?.id || null, status: CHAR_STATUS[m[2]], line: i, tech: '', by: '', from: '', horizon: '', check: '' }; tasks.push(task); return; }
     if ((m = line.match(FILES_RE))) { if (comp) comp.files = m[1].split(',').map(s => s.trim()).filter(Boolean); return; }
+    if (comp && !task && (m = line.match(COMP_RE))) { const k = m[1].toLowerCase(); comp[k] = k === 'tech' ? m[2].trim() : list(m[2]); return; }
     if (task && (m = line.match(SUB_RE))) { const k = m[1].toLowerCase(); if (k in task) task[k] = m[2].trim(); return; }
     if (line.trim() && !/^\s/.test(line)) task = null;
   });
-  return { components, tasks };
+  return { components, tasks, plans, decisions };
+}
+
+/**
+ * The plan of a repository: PLAN.md at its root and every sub-plan it lists under `## plans`, recursively (four levels,
+ * each file once). A sub-plan's paths are relative to its folder: its `files:` globs are prefixed with it (a glob that
+ * starts with `/` stays relative to the repository root). Task and component ids are shared by all plans; an id used in
+ * two plans is reported in `duplicates`.
+ *
+ *   { plans: [{ path, dir, title, parent, depth, missing }], components, tasks, decisions, duplicates }
+ *
+ * Every component and task carries `plan`: the repository-relative path of the PLAN.md it is written in.
+ */
+function loadPlans(root, { maxDepth = 4 } = {}) {
+  const plans = [];
+  const seen = new Set();
+  const components = [], tasks = [], decisions = [];
+  const visit = (rel, title, depth, parent) => {
+    if (seen.has(rel.toLowerCase())) return;
+    seen.add(rel.toLowerCase());
+    const dir = path.posix.dirname(rel) === '.' ? '' : path.posix.dirname(rel);
+    let text;
+    try { text = fs.readFileSync(path.join(root, rel), 'utf8'); } catch { if (parent) plans.push({ path: rel, dir, title: title || rel, parent, depth, missing: true }); return; }
+    const p = parsePlan(text);
+    const heading = (text.match(/^#\s+(.+?)\s*$/m) || [])[1] || null;
+    plans.push({ path: rel, dir, title: title || heading || (dir || 'PLAN.md'), heading, parent, depth, missing: false });
+    const at = g => g.startsWith('/') ? g.slice(1) : dir ? `${dir}/${g.replace(/^\.\//, '')}` : g;
+    for (const c of p.components) components.push({ ...c, files: c.files.map(at), plan: rel });
+    for (const t of p.tasks) tasks.push({ ...t, plan: rel });
+    for (const d of p.decisions) decisions.push(parent ? `${dir}: ${d}` : d);
+    if (depth >= maxDepth) return;
+    for (const sub of p.plans) {
+      let target = path.posix.normalize(path.posix.join(dir, sub.path.replace(/\\/g, '/').replace(/^\.\//, '')));
+      if (target.startsWith('..') || path.posix.isAbsolute(target)) continue;   // outside the repository
+      if (!/\.md$/i.test(target)) target = path.posix.join(target, 'PLAN.md');
+      visit(target, sub.title, depth + 1, rel);
+    }
+  };
+  visit('PLAN.md', null, 0, null);
+  const count = {};
+  for (const x of [...components.map(c => 'c:' + c.id), ...tasks.map(t => 't:' + t.id)]) count[x] = (count[x] || 0) + 1;
+  const duplicates = Object.entries(count).filter(([, n]) => n > 1).map(([k]) => k.slice(2));
+  return { plans, components, tasks, decisions, duplicates };
+}
+
+/** Whether a repository-relative path is one of the plan's files (PLAN.md or a listed sub-plan). */
+function isPlanFile(root, rel) {
+  if (!rel) return false;
+  if (rel === 'PLAN.md') return true;
+  if (!/(^|\/)PLAN\.md$/i.test(rel)) return false;
+  return loadPlans(root).plans.some(p => p.path.toLowerCase() === rel.toLowerCase());
 }
 
 function globToRe(g) {
@@ -242,20 +308,22 @@ function locksOf(stateDir) {
 
 // ---------- sync ----------
 
-/** Brings PLAN.md in `root` in line with the shared events. Returns true when the file changed. */
+/** Brings PLAN.md and its sub-plans in `root` in line with the shared events. Returns true when a file changed. */
 function syncPlan(root, stateDir, now = Date.now()) {
-  const planPath = path.join(root, 'PLAN.md');
-  let text;
-  try { text = fs.readFileSync(planPath, 'utf8'); } catch { return false; }
   const { statuses } = reduce(readEvents(stateDir, now), now);
   if (!Object.keys(statuses).length) return false;
-  const next = applyStatuses(text, statuses);
-  if (next === text) return false;
-  fs.writeFileSync(planPath, next);
-  return true;
+  let changed = false;
+  for (const p of loadPlans(root).plans.filter(x => !x.missing)) {
+    const file = path.join(root, p.path);
+    let text;
+    try { text = fs.readFileSync(file, 'utf8'); } catch { continue; }
+    const next = applyStatuses(text, statuses);
+    if (next !== text) { fs.writeFileSync(file, next); changed = true; }
+  }
+  return changed;
 }
 
 module.exports = {
-  LEASE_MS, locate, agentLabel, subKey, subLabel, rootOf, related, parsePlan, globToRe, componentsOf, relPath, applyStatuses,
+  LEASE_MS, locate, agentLabel, subKey, subLabel, rootOf, related, parsePlan, loadPlans, isPlanFile, globToRe, componentsOf, relPath, applyStatuses,
   append, readEvents, reduce, acquireLock, releaseLock, readLock, locksOf, syncPlan,
 };

@@ -119,3 +119,14 @@ test('the command prints the advice, and JSON with --json', () => {
   assert.equal(json.verdict, 'multi-agent');
   assert.equal(json.agents, 3);
 });
+
+test('nothing planned, the roadmap holds independent work: multi-agent on the roadmap lanes', () => {
+  const dir = repo(INDEPENDENT.replace(/(- \[ \] [^\n]+)/g, '$1\n  from: roadmap'));
+  const a = verdictOf(dir);
+  assert.equal(a.planned, 0);
+  assert.equal(a.scope, 'roadmap');
+  assert.equal(a.verdict, 'multi-agent');
+  assert.equal(a.lanes.length, 3);
+  assert.match(a.reasons.join(' '), /roadmap task pulls it into the current scope/);
+  assert.match(render(a), /lane #ingest: 2 roadmap tasks/);
+});

@@ -9,6 +9,9 @@
  *   single-agent  fewer than two free lanes, or fewer than three planned tasks: the coordination costs more than it saves.
  *   not-ready     no PLAN.md, no components, or only the skeleton `agentviz init` writes: backfill the plan first.
  *
+ * When nothing is planned for now but the roadmap holds work (`from: roadmap`, as a plan derived from requirements often
+ * is), the same rules apply to the roadmap lanes: an agent that claims a roadmap task pulls it into the current scope.
+ *
  * A free lane is a component with planned, unclaimed work where nobody works, nothing is in conflict, every component it
  * needs has started and no edge (needs:/links:) leads to a busy or already chosen component.
  *
@@ -31,11 +34,16 @@ const HELD = {
 
 /** The advice for a board state (board.build). Pure: no I/O. */
 function advise(state) {
-  const { components, tasks, summary, capacity: cap } = state;
+  const { components, tasks, summary } = state;
+  // nothing planned for now: judge the roadmap, whose tasks an agent pulls in by claiming them
+  const scope = !summary.planned && summary.roadmap && state.capacity.roadmap ? 'roadmap' : 'planned';
+  const cap = scope === 'roadmap' ? state.capacity.roadmap : state.capacity;
+  const work = scope === 'roadmap' ? summary.roadmap : summary.planned;
+  const what = scope === 'roadmap' ? 'roadmap task' : 'planned task';
   const title = id => (tasks.find(t => t.id === id) || {}).title || '';
   const lanes = cap.lanes.map(l => ({ component: l.component, planned: l.planned, next: l.next, title: title(l.next) }));
   const held = cap.held.map(h => ({ ...h, text: (HELD[h.reason] || (x => `#${x.component} is held back`))(h) }));
-  const base = { running: cap.running, planned: summary.planned, components: components.length, lanes, held };
+  const base = { running: cap.running, planned: summary.planned, roadmap: summary.roadmap, scope, components: components.length, lanes, held };
 
   const skeleton = tasks.length === 1 && tasks[0].id === 'setup-first';
   if (!components.length || !tasks.length || skeleton) {
@@ -44,17 +52,18 @@ function advise(state) {
   }
 
   const reasons = [];
-  if (lanes.length >= 2 && summary.planned >= MIN_PLANNED) {
+  if (lanes.length >= 2 && work >= MIN_PLANNED) {
     const room = Math.max(0, MAX_AGENTS - cap.running);
     const start = lanes.slice(0, room);
     return { ...base, verdict: 'multi-agent', agents: Math.min(MAX_AGENTS, cap.running + lanes.length), start,
-      reasons: [`${plural(lanes.length, 'free lane')} with ${plural(summary.planned, 'planned task')}: components own disjoint files and do not depend on each other`],
-      next: `Start one agent per lane (${start.map(l => `#${l.component}`).join(', ')}); give each its task brief from the board. The orchestrator owns PLAN.md structure, CHANGELOG, README and the other shared files. Merge one agent at a time and run \`agentviz check\` after each merge.` };
+      reasons: [`${plural(lanes.length, 'free lane')} with ${plural(work, what)}: components own disjoint files and do not depend on each other`, ...(scope === 'roadmap' ? ['nothing is planned for now: the lanes are counted on the roadmap; an agent that claims a roadmap task pulls it into the current scope'] : [])],
+      next: `Start one agent per lane (${start.map(l => `#${l.component}`).join(', ')}); give each its task brief from the board${scope === 'roadmap' ? ' (the brief says to remove the from: roadmap line on claiming)' : ''}. The orchestrator owns PLAN.md structure, CHANGELOG, README and the other shared files. Merge one agent at a time and run \`agentviz check\` after each merge.` };
   }
-  if (!summary.planned) reasons.push(summary.roadmap ? `nothing is planned for now (${plural(summary.roadmap, 'roadmap task')} would need to be pulled in)` : 'there are no open planned tasks');
-  else if (summary.planned < MIN_PLANNED) reasons.push(`only ${plural(summary.planned, 'planned task')}: below ${MIN_PLANNED}, a second agent costs more in coordination than it saves`);
+  if (!work) reasons.push('there are no open planned tasks');
+  else if (work < MIN_PLANNED) reasons.push(`only ${plural(work, what)}: below ${MIN_PLANNED}, a second agent costs more in coordination than it saves`);
+  if (scope === 'roadmap') reasons.push('nothing is planned for now: counted on the roadmap tasks');
   if (lanes.length === 1) reasons.push(`only one free lane (#${lanes[0].component})`);
-  if (!lanes.length && summary.planned) reasons.push('no free lane: all components with planned work are busy, waiting or coupled');
+  if (!lanes.length && work) reasons.push(`no free lane: all components with ${what}s are busy, waiting or coupled`);
   for (const h of held) reasons.push(h.text);
   return { ...base, verdict: 'single-agent', agents: 1, start: lanes.slice(0, 1), reasons,
     next: lanes.length ? `Work on #${lanes[0].component} (next: #${lanes[0].next}) with one agent. Re-run advise when coupled components have finished or the plan gets more independent components.` : 'Use one agent, or change the plan: split the work along disjoint files, remove needless needs:/links: edges, or add planned tasks.' };
@@ -69,7 +78,7 @@ const HEADLINE = {
 function render(a) {
   const out = [HEADLINE[a.verdict](a), ''];
   out.push(...a.reasons.map(r => `  - ${r}`));
-  if (a.verdict === 'multi-agent') for (const l of a.start) out.push(`  lane #${l.component}: ${plural(l.planned, 'planned task')}, next #${l.next}${l.title ? ` "${l.title}"` : ''}`);
+  if (a.verdict === 'multi-agent') for (const l of a.start) out.push(`  lane #${l.component}: ${plural(l.planned, a.scope === 'roadmap' ? 'roadmap task' : 'planned task')}, next #${l.next}${l.title ? ` "${l.title}"` : ''}`);
   out.push('', `Next: ${a.next}`);
   return out.join('\n');
 }

@@ -71,6 +71,7 @@
   .nav .ct { font-size:var(--fs-xs); color:var(--muted); font-weight:500 } .nav .ct.attn { color:var(--brand); font-weight:600 }
   .side-foot { margin-top:auto; display:flex; flex-direction:column; gap:10px; padding:12px 8px 0; border-top:.5px solid var(--line-strong); font-size:var(--fs-xs); color:var(--muted) }
   .side-foot .prog b { display:block; color:var(--ink); font-size:var(--fs-sm); font-weight:600 }
+  #theme-seg { align-self:flex-start } #theme-seg button { padding:0 9px }
   .conn-row { display:flex; align-items:center; justify-content:space-between; gap:8px }
   .live { display:inline-flex; align-items:center; gap:6px; height:22px; padding:0 9px 0 8px; background:var(--fill); border-radius:11px; color:var(--ink-2); font-weight:500; white-space:nowrap } .live i { width:7px; height:7px; border-radius:50%; background:#16a34a; flex:none }
   .live.retry { color:var(--brand) } .live.retry i { background:var(--brand); animation:pulse 1.4s ease-in-out infinite }
@@ -345,7 +346,7 @@
     .side { position:sticky; top:0; z-index:10; height:auto; flex-direction:row; align-items:center; gap:16px; padding:8px 20px; border-right:0; border-bottom:.5px solid var(--line-strong); overflow-x:auto }
     .brand { padding:0; flex:none } .brand span { display:none }
     .nav { flex-direction:row } .nav button { height:30px; white-space:nowrap }
-    .side-foot { margin:0 0 0 auto; flex-direction:row; align-items:center; gap:14px; padding:0; border:0; white-space:nowrap } .side-foot .prog, .side-foot #updated, .side-foot #license-btn { display:none }
+    .side-foot { margin:0 0 0 auto; flex-direction:row; align-items:center; gap:14px; padding:0; border:0; white-space:nowrap } #theme-seg { order:2 } .side-foot .prog, .side-foot #updated, .side-foot #license-btn { display:none }
     .main { padding:20px 20px 40px }
   }
   /* the board's own width: in a VS Code editor or half a screen it is often 700 to 900 px */
@@ -382,6 +383,7 @@
     </div>
     <div class="side-foot">
       <div class="prog"><b id="prog-v">0% done</b><span id="prog-l">0 tasks</span><div class="hbar" id="prog-bar" style="margin-top:6px"></div></div>
+      <div class="seg" id="theme-seg" role="group" aria-label="Appearance"><button type="button" data-theme-set="system" title="Follow the system">Auto</button><button type="button" data-theme-set="light">Light</button><button type="button" data-theme-set="dark">Dark</button></div>
       <div class="conn-row"><span class="live off" id="conn" role="status"><i></i>Offline</span><span id="updated"></span></div>
       <button class="lnk" id="license-btn" type="button" style="color:var(--muted);font-size:inherit">License</button>
     </div>
@@ -521,7 +523,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
   // without a server (a file, or before the first update) the board shows an empty plan; ?demo=1 shows sample data
   const DEMO = new URLSearchParams(location.search).get('demo') === '1';
   const OFFLINE = location.protocol === 'file:';
-  { const th = new URLSearchParams(location.search).get('theme'); if (th === 'light' || th === 'dark') document.documentElement.dataset.theme = th; }
   // inside the AgentViz VS Code extension the board runs in an iframe: files open in the editor, briefs go to Claude
   // Code and the clipboard goes through the extension
   const EMBED = window.parent !== window;
@@ -529,6 +530,15 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
   // ---------- view state ----------
   const store = { get: k => { try { return localStorage.getItem('agentviz.' + k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem('agentviz.' + k, v); } catch { /* private window */ } } };
+  const THEMES = ['system', 'light', 'dark'];
+  const themeChoice = () => { const c = store.get('theme'); return THEMES.includes(c) ? c : 'system'; };
+  function applyTheme() {
+    const c = themeChoice(), q = new URLSearchParams(location.search).get('theme');
+    const t = c !== 'system' ? c : (q === 'light' || q === 'dark') ? q : null;   // null: the system's
+    if (t) document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme;
+    for (const b of document.querySelectorAll('#theme-seg [data-theme-set]')) b.setAttribute('aria-pressed', String(b.dataset.themeSet === c));
+  }
+  applyTheme();
   const openCols = new Set(JSON.parse(store.get('cols') || '[]'));   // Done / Roadmap columns shown in full
   let planFilter = null;                                // one (sub-)plan only, or all
   let state = null, positions = {}, focus = null, stageFilter = null, pop = null, live = false, prevStages = null, flashIds = new Set(), gotState = false, waitedLong = false;
@@ -646,7 +656,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
         const files = holder.files.filter(f => f.components.includes(t.component)).slice(0, 6);
         if (files.length) kv.push(['Its edits here', `<ul class="flist">${files.map(f => `<li>${fileLink(s, f.file, null, esc(f.file), 'mono')}<span>${ago(f.at, now)}</span></li>`).join('')}</ul>`]);
         const sid = holder.parent || holder.id;
-        kv.push(['Session', `<code>${esc(sid)}</code>${holder.parent ? ` <span class="sub">subagent ${esc(holder.subagent)}${holder.subagentType ? ` · ${esc(holder.subagentType)}` : ''}</span>` : ''} <button type="button" class="btn small" data-act="resume" data-session="${esc(sid)}">Copy resume command</button>`]);
+        kv.push(['Session', `<code>${esc(sid)}</code>${holder.parent ? ` <span class="sub">subagent ${esc(holder.subagent)}${holder.subagentType ? ` · ${esc(holder.subagentType)}` : ''}</span>` : ''} <button type="button" class="btn small" data-act="resume" data-session="${esc(sid)}">Open session</button> <button type="button" class="btn small ghost" data-act="resume-cmd" data-session="${esc(sid)}" title="For a terminal">Copy command</button>`]);
       }
     }
     if (t.stage === 'done') {
@@ -767,7 +777,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
       const id = d.id || t?.id;
       if (d.act === 'close') closePop();
       else if (d.act === 'brief') { const x = id && task(state, id); if (x) copy(briefFor(state, x), el, 'Brief copied'); }
-      else if (d.act === 'resume') copy(`claude --resume ${d.session}`, el, 'Command copied');
+      else if (d.act === 'resume') openSession(d.session, el);
+      else if (d.act === 'resume-cmd') copy(`claude --resume ${String(d.session).split('~')[0]}`, el, 'Command copied');
       else if (d.act === 'link' && t) copy(`${location.origin}${location.pathname}#task=${encodeURIComponent(t.id)}`, el, 'Link copied');
       else if (d.act === 'claim') claimTask(id, el);
       else if (d.act === 'release') releaseTask(id, el);
@@ -1169,7 +1180,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
   function drawAttention(s, now) {
     const a = s.attention || { waiting: [], quiet: [] };
     const rows = [
-      ...a.waiting.map(w => `<li><b>${whoHtml(sessionBy(s, w.agent) || w)}</b><span class="t">waits for ${dur(now - w.since)}</span><span class="x">${esc(w.text || '')}</span><button type="button" class="btn small" data-act="resume" data-session="${esc(w.session)}" title="claude --resume ${esc(w.session)}">Resume</button></li>`),
+      ...a.waiting.map(w => `<li><b>${whoHtml(sessionBy(s, w.agent) || w)}</b><span class="t">waits for ${dur(now - w.since)}</span><span class="x">${esc(w.text || '')}</span><button type="button" class="btn small" data-act="resume" data-session="${esc(w.session)}" title="Open this session in Claude Code">Resume</button></li>`),
       ...a.quiet.map(q => `<li><b>${whoHtml(sessionBy(s, q.agent) || q)}</b><span class="x">quiet for ${dur(now - q.since)} while holding ${q.tasks.map(id => taskLink(s, id)).join(', ')}</span></li>`),
     ];
     $('attn-card').hidden = !rows.length;
@@ -1557,9 +1568,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
   // pages, periods, editor links inside VS Code, hand-off to Claude Code, notifications
   document.addEventListener('click', e => {
-    const el = e.target.closest('[data-page],[data-period],[data-rank],[data-file],[data-act="handoff"],[data-act="notify"]');
+    const el = e.target.closest('[data-page],[data-period],[data-rank],[data-file],[data-theme-set],[data-act="handoff"],[data-act="notify"]');
     if (!el) return;
     const d = el.dataset;
+    if (d.themeSet) { store.set('theme', d.themeSet); applyTheme(); return; }
     if (d.page) { setPage(d.page); return; }
     if (d.period) { period = Number(d.period); store.set('period', String(period)); render(state); return; }
     if (d.rank) { rank = d.rank; store.set('rank', rank); render(state); return; }
@@ -1567,6 +1579,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     if (d.act === 'notify') { Notification.requestPermission().then(p => { store.set('notify', p === 'granted' && store.get('notify') !== '1' ? '1' : '0'); render(state); }); return; }
     if (d.act === 'handoff') { const t = task(state, d.id || pop?.task); if (t) handOff(briefFor(state, t), t.id); }
   });
+  /** Opens a session in Claude Code's own panel: through the extension, else the extension's link (never a command line). */
+  function openSession(id, el) {
+    const sid = String(id || '').split('~')[0];
+    if (!/^[0-9a-f-]{8,}$/i.test(sid)) { toast('This session has no id Claude Code can open', true); return; }
+    if (EMBED) post({ type: 'open-session', session: sid });
+    else location.href = `vscode://anthropic.claude-code/open?session=${encodeURIComponent(sid)}`;
+    toast(EMBED ? 'Opening the session in Claude Code' : 'Opening the session in VS Code');
+  }
   /** A new Claude Code conversation with the prompt filled in (not sent): through the extension, else its link. */
   function handOff(prompt, taskId) {
     if (EMBED) post({ type: 'handoff', prompt, task: taskId || null });

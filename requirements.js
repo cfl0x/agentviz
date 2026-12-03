@@ -17,12 +17,12 @@ const FILE = 'REQUIREMENTS.md';
 const MAX_BYTES = 256e3;
 
 const SECTIONS = [
-  { n: 1, key: 'goal', title: 'Business goal and use case', match: /goal|use case|why/i, required: true, ask: 'Why does this exist? What problem does it solve, and what happens today without it?' },
-  { n: 2, key: 'persona', title: 'User persona', match: /persona|user|who/i, ask: 'Who uses it? Their role, what they do day to day, what they care about, how technical they are.' },
-  { n: 3, key: 'io', title: 'Input and output', match: /input|output/i, required: true, ask: 'Per use case: what goes in (source, format, an example) and what comes out (target, format, an example)?' },
-  { n: 4, key: 'tech', title: 'Technical information', match: /technical|tech/i, optional: true, ask: 'Systems, APIs, services, authentication, volumes, existing code. "Don\'t know" is a valid answer.' },
-  { n: 5, key: 'constraints', title: 'Constraints and open questions', match: /constraint|open question|risk/i, ask: 'Deadlines, who must approve, what you are unsure about.' },
-  { n: 6, key: 'done', title: 'Done when', match: /done|accept|success/i, ask: 'How do we know it works? Two or three checks anyone can observe.' },
+  { n: 1, key: 'goal', title: 'Business goal and use case', match: /\b(goals?|use cases?|why|purpose)\b/i, required: true, ask: 'Why does this exist? What problem does it solve, and what happens today without it?' },
+  { n: 2, key: 'persona', title: 'User persona', match: /\b(personas?|users?|who)\b/i, ask: 'Who uses it? Their role, what they do day to day, what they care about, how technical they are.' },
+  { n: 3, key: 'io', title: 'Input and output', match: /\b(inputs?|outputs?)\b/i, required: true, ask: 'Per use case: what goes in (source, format, an example) and what comes out (target, format, an example)?' },
+  { n: 4, key: 'tech', title: 'Technical information', match: /\b(technical|tech|technology)\b/i, optional: true, ask: 'Systems, APIs, services, authentication, volumes, existing code. "Don\'t know" is a valid answer.' },
+  { n: 5, key: 'constraints', title: 'Constraints and open questions', match: /\b(constraints?|open questions?|risks?)\b/i, ask: 'Deadlines, who must approve, what you are unsure about.' },
+  { n: 6, key: 'done', title: 'Done when', match: /\b(done|acceptance|success)\b/i, ask: 'How do we know it works? Two or three checks anyone can observe.' },
 ];
 
 const TEMPLATE = `# Requirements: <title>
@@ -91,9 +91,10 @@ function parse(text) {
   const exIdx = heads.findIndex(isExample);
   const taken = new Set();
   const sections = SECTIONS.map(def => {
-    // by its number first ("## 3. Input and output"), else by its words
-    let k = heads.findIndex((h, i) => !taken.has(i) && !isExample(h) && new RegExp(`^${def.n}[.)]?\\s`).test(h.text));
-    if (k < 0) k = heads.findIndex((h, i) => !taken.has(i) && !isExample(h) && def.match.test(h.text));
+    // by its words, never by its number alone: a file numbered its own way ("## 3. Scope") keeps its sections apart.
+    // Of several headings that fit, the one with the template's number wins, else the first.
+    const fits = heads.map((h, i) => i).filter(i => !taken.has(i) && !isExample(heads[i]) && def.match.test(heads[i].text.replace(/^\d+[.)]?\s*/, '')));
+    const k = fits.find(i => new RegExp(`^${def.n}[.)]?\\s`).test(heads[i].text)) ?? (fits.length ? fits[0] : -1);
     if (k >= 0) taken.add(k);
     const body = k >= 0 ? stripComments(bodyOf(k)).replace(/^\s*---\s*$/gm, '').trim() : '';
     const n = words(body);

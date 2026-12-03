@@ -305,6 +305,7 @@ async function handleMessage(b, msg) {
   switch (msg.type) {
     case 'open-file': return openFile(b, msg);
     case 'handoff': return handoff(msg);
+    case 'open-session': return openSession(msg);
     case 'copy':
       await vscode.env.clipboard.writeText(String(msg.text == null ? '' : msg.text));
       vscode.window.setStatusBarMessage('AgentViz: copied to the clipboard', 2500);
@@ -324,6 +325,22 @@ async function openFile(b, msg) {
   const line = Math.min(Math.max(1, parseInt(msg.line, 10) || 1), Math.max(1, doc.lineCount)) - 1;
   const pos = new vscode.Position(line, 0);
   await vscode.window.showTextDocument(doc, { selection: new vscode.Range(pos, pos), viewColumn: vscode.ViewColumn.Beside, preview: false });
+}
+
+/** Opens a session in the Claude Code panel (vscode://anthropic.claude-code/open?session=<id>), never a terminal. */
+async function openSession(msg) {
+  const id = String(msg.session || '').split('~')[0];
+  if (!/^[0-9a-f-]{8,}$/i.test(id)) throw new Error('this session has no id Claude Code can open');
+  if (!vscode.extensions.getExtension(CLAUDE_CODE)) {
+    await vscode.env.clipboard.writeText(`claude --resume ${id}`);
+    vscode.window.showInformationMessage('The Claude Code extension is not installed: the resume command is on the clipboard.');
+    return;
+  }
+  const uri = vscode.Uri.from({ scheme: vscode.env.uriScheme || 'vscode', authority: CLAUDE_CODE, path: '/open', query: `session=${encodeURIComponent(id)}` });
+  if (!(await vscode.env.openExternal(uri))) {
+    await vscode.env.clipboard.writeText(`claude --resume ${id}`);
+    vscode.window.showInformationMessage('Claude Code did not open the session: the resume command is on the clipboard.');
+  }
 }
 
 async function handoff(msg) {

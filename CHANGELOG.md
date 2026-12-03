@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.2: Resume opens the session, a light/dark switch, better advice
+
+- Requirements: sections are matched by their heading, not by their number, so a file numbered its own way ("3. Scope") keeps its sections apart.
+- *Resume* opens the session in the Claude Code panel instead of copying a command line (*Copy command* stays for a terminal).
+- `advise` and the board judge the roadmap lanes when nothing is planned for now: several independent plans with roadmap work now get a multi-agent verdict.
+- A switch for Auto, Light and Dark in the sidebar.
+
 ## 1.3.1: Requirements on the board, the map as a page
 
 - A Requirements page: REQUIREMENTS.md rendered, which of its six sections are written or missing, and what each one asks. Create it from the template, edit a section in the editor, review the gaps with Claude, and send it to planning as one PLAN.md, sub-plans per folder, or a split the agent proposes.

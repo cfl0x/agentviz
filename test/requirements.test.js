@@ -99,3 +99,33 @@ test('creating REQUIREMENTS.md writes the template once and never over an existi
     assert.equal(fs.readFileSync(path.join(dir, 'REQUIREMENTS.md'), 'utf8'), 'mine');
   } finally { server.close(); }
 });
+
+test('a file numbered its own way: sections are matched by their heading, not by their number', () => {
+  const text = [
+    '# Requirements: Event intake',
+    '## 1. Business goal', 'Why.',
+    '## 2. Users', 'Jane Doe.',
+    '## 3. Scope', 'What is in.',
+    '## 4. Requirements', 'R1, R2.',
+    '## 5. Constraints', 'Before Q2.',
+    '## 6. What the review found', 'Two gaps.',
+    '## 7. Open questions', 'Q1.',
+    '## 8. Done when', 'Ten events arrive.',
+    '## 9. Glossary', 'Terms.',
+  ].join('\n');
+  const r = req.parse(text);
+  const by = Object.fromEntries(r.sections.map(x => [x.key, x]));
+  assert.equal(by.goal.heading, '1. Business goal');
+  assert.equal(by.persona.heading, '2. Users');
+  assert.equal(by.io.line, null, 'Scope is not input and output');
+  assert.equal(by.tech.line, null, 'Requirements is not technical information');
+  assert.equal(by.constraints.heading, '5. Constraints');
+  assert.equal(by.done.heading, '8. Done when', 'done when is found where it is, not at number 6');
+  assert.deepEqual(r.other.map(o => o.title), ['3. Scope', '4. Requirements', '6. What the review found', '7. Open questions', '9. Glossary']);
+  assert.equal(r.ready, false, 'without input and output it is not ready');
+});
+
+test('of several headings that fit, the one with the template number wins', () => {
+  const r = req.parse('## 1. Risks first\nA.\n## 5. Constraints and open questions\nB.\n');
+  assert.equal(r.sections.find(x => x.key === 'constraints').heading, '5. Constraints and open questions');
+});

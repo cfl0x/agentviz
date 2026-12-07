@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.5.2: Requirements you can trace
+
+- REQUIREMENTS.md gives use cases and checks ids: `### UC1 Title (P1)`, `- **AC1** (UC1) Given ..., when ..., then ...`. `[OPEN: ...]` marks what is undecided. The template shows how.
+- Tasks name the ids they deliver on a `meets: [UC1, AC1]` line. The Requirements page shows per id whether it is planned and done, which ids no task covers, and the open points.
+- The review and planning briefs ask for ids and `meets:` lines.
+
 ## 1.5.1: Bundled in a plugin
 
 - `agentviz hook --plugin`: a Claude Code plugin can bundle agentviz and register its hooks for every repository. They act only where a PLAN.md exists, stay out of a repository that registers agentviz itself, and give the agent the convention when CLAUDE.md lacks it.

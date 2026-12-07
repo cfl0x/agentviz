@@ -193,7 +193,7 @@ function build(loc, { runTests = false, now = Date.now(), gitCache = {}, tickCac
   const tasks = plan.tasks.map(t => {
     const last = view.statuses[t.id];
     const task = {
-      id: t.id, title: t.title, component: t.component, plan: t.plan, status: t.status, tech: t.tech, by: t.by, from: t.from || '', horizon: t.horizon || '', check: t.check, line: t.line + 1,
+      id: t.id, title: t.title, component: t.component, plan: t.plan, status: t.status, tech: t.tech, by: t.by, from: t.from || '', horizon: t.horizon || '', check: t.check, meets: t.meets || [], line: t.line + 1,
       problems: evidence[t.id] ? evidence[t.id].problems : [],
       refs: evidence[t.id] ? evidence[t.id].refs : check.evidenceOf(t.tech).map(e => ({ token: e.token, path: e.path, file: null, from: e.from, to: e.to })),
       claim: last?.status === 'active' ? last : null,
@@ -319,7 +319,8 @@ function build(loc, { runTests = false, now = Date.now(), gitCache = {}, tickCac
     summary, capacity: capacity(components, tasks, live),
     components, tasks, sessions, changes, conflicts, locks: lib.locksOf(stateDir).filter(l => l.expiresAt > now),
     plans, duplicates: plan.duplicates, decisions: plan.decisions,
-    requirements: requirements.read(root),
+    // the idea, with its requirement ids traced to the tasks that name them (meets:)
+    requirements: requirements.trace(requirements.read(root), tasks),
     // panels other tools published, and the DESIGN.md files next to the plans
     ext: ext.read(stateDir), designs: tickCache.designs.list,
     // notes between agents, questions to the person, the person's answers and directives

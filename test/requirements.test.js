@@ -129,3 +129,30 @@ test('of several headings that fit, the one with the template number wins', () =
   const r = req.parse('## 1. Risks first\nA.\n## 5. Constraints and open questions\nB.\n');
   assert.equal(r.sections.find(x => x.key === 'constraints').heading, '5. Constraints and open questions');
 });
+
+test('requirement ids and open points: defined at the start of a heading or list item, not in comments, code or the example', () => {
+  const r = req.parse([
+    '# Requirements: X', '## 1. Business goal and use case', '<!-- comment', '- AC9 not an id', '-->',
+    '### UC1 Order PDF becomes an order (P1)', 'text', '### UC2 Review list (P2)',
+    '## 3. Input and output', 'In and out [OPEN: which format?]', '```', '- AC8 in code', '```',
+    '## 6. Done when', '- **AC1** (UC1) Given a, when b, then c', '- AC-2: Given x', '- UC1 again is no second id',
+    '## Example (delete me)', '#### UC7 example', '- **AC5** example',
+  ].join('\n'));
+  assert.deepEqual(r.ids.map(i => i.id), ['UC1', 'UC2', 'AC1', 'AC2']);
+  assert.equal(r.ids[0].priority, 1);
+  assert.equal(r.ids[0].line, 6);
+  assert.deepEqual(r.open, [{ text: 'which format?', line: 10 }]);
+  assert.deepEqual(req.parse(req.TEMPLATE).ids, [], 'the template has ids only in its example');
+});
+
+test('the board traces each id to the tasks that name it on their meets: line', () => {
+  const dir = repo();
+  fs.writeFileSync(path.join(dir, 'REQUIREMENTS.md'), '# Requirements: X\n## 1. Business goal and use case\n### UC1 Orders (P1)\n### UC2 Review (P2)\n## 3. Input and output\nIn, out.\n## 6. Done when\n- **AC1** (UC1) Given a, when b, then c\n');
+  fs.writeFileSync(path.join(dir, 'PLAN.md'), '# shop\n\n## Order API {#api}\nfiles: [api/**]\n- [x] Create orders {#api-create}\n  meets: [UC1, AC1]\n- [ ] Unknown {#api-x}\n  meets: [UC9]\n');
+  const s = board.build(lib.locate(dir));
+  const rq = s.requirements;
+  assert.deepEqual(rq.ids.map(i => `${i.id}:${i.state}`), ['UC1:done', 'UC2:unplanned', 'AC1:done']);
+  assert.deepEqual(rq.coverage, { total: 3, done: 2, planned: 0, unplanned: 1 });
+  assert.deepEqual(rq.unknown, ['UC9']);
+  assert.deepEqual(s.tasks.find(t => t.id === 'api-create').meets, ['UC1', 'AC1']);
+});

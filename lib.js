@@ -64,7 +64,7 @@ const related = (a, b) => a === b || rootOf(a) === b || rootOf(b) === a;
 const NODE_RE = /^##\s+(.+?)\s*\{#([a-z0-9][a-z0-9-]*)\}\s*$/i;
 const TASK_RE = /^(\s*[-*]\s+\[)( |x|X|~|I|i|!)(\]\s+(.+?)\s*\{#([a-z0-9][a-z0-9-]*)\}\s*)$/;
 const FILES_RE = /^files:\s*\[([^\]]*)\]\s*$/i;
-const SUB_RE = /^\s+(tech|by|from|horizon|check):\s*(.*)$/i;
+const SUB_RE = /^\s+(tech|by|from|horizon|check|meets):\s*(.*)$/i;
 
 const COMP_RE = /^(tech|needs|links):\s*(.*)$/i;
 const list = s => (s.match(/^\[([^\]]*)\]\s*$/) || [null, s])[1].split(',').map(x => x.trim()).filter(Boolean);
@@ -95,10 +95,16 @@ function parsePlan(text) {
       else if ((m = line.match(/^\s*[-*]\s+`?([^\s`]+)`?\s*$/))) plans.push({ title: null, path: m[1] });
       return;
     }
-    if ((m = line.match(TASK_RE))) { task = { id: m[5], title: m[4], component: comp?.id || null, status: CHAR_STATUS[m[2]], line: i, tech: '', by: '', from: '', horizon: '', check: '' }; tasks.push(task); return; }
+    if ((m = line.match(TASK_RE))) { task = { id: m[5], title: m[4], component: comp?.id || null, status: CHAR_STATUS[m[2]], line: i, tech: '', by: '', from: '', horizon: '', check: '', meets: [] }; tasks.push(task); return; }
     if ((m = line.match(FILES_RE))) { if (comp) comp.files = m[1].split(',').map(s => s.trim()).filter(Boolean); return; }
     if (comp && !task && (m = line.match(COMP_RE))) { const k = m[1].toLowerCase(); comp[k] = k === 'tech' ? m[2].trim() : list(m[2]); return; }
-    if (task && (m = line.match(SUB_RE))) { const k = m[1].toLowerCase(); if (k in task) task[k] = m[2].trim(); return; }
+    if (task && (m = line.match(SUB_RE))) {
+      const k = m[1].toLowerCase();
+      // meets: [UC1, AC2] - the requirement ids of REQUIREMENTS.md this task delivers
+      if (k === 'meets') task.meets = list(m[2].trim()).map(x => x.toUpperCase()).filter(x => /^[A-Z]{1,4}-?\d+$/.test(x)).map(x => x.replace('-', ''));
+      else if (k in task) task[k] = m[2].trim();
+      return;
+    }
     if (line.trim() && !/^\s/.test(line)) task = null;
   });
   return { components, tasks, plans, decisions };

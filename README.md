@@ -6,7 +6,7 @@ For repositories where several Claude Code sessions work at once: one shared pla
 
 ![The dashboard: agents at work, lines, agent hours and tokens, the day and the week](docs/dashboard.png)
 
-- **From idea to plan.** Write the idea in `REQUIREMENTS.md`; the board shows which parts are missing, has an agent review the gaps with you, and sends it to planning: one `PLAN.md` or sub-plans per folder.
+- **From idea to plan.** Write the idea in `REQUIREMENTS.md`; the board shows which parts are missing, has an agent review the gaps with you, and sends it to planning: one `PLAN.md` or sub-plans per folder. Use cases and checks with ids (`UC1`, `AC1`) are traced to the tasks that name them (`meets:`).
 - **One plan.** `PLAN.md` holds the components of the system, the files each owns and their tasks. Agents keep it current.
 - **Claims.** An agent marks a task `[~]` before it edits a component's files; other sessions see the claim and are kept out.
 - **Evidence.** Every `[x]` cites files and tests; `agentviz check` turns a tick whose evidence is gone into `[!]`.

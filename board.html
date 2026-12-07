@@ -1495,7 +1495,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
       `What the board sees: ${rq.sections.map(x => `${x.n} ${x.title}: ${sectionState(x)}`).join('; ')}.${rq.example ? ' The worked example of the template is still in the file.' : ''}`,
       'For each section say in one line what is clear, and what is missing, vague or contradicts another section. Look for: a use case without its input or output, a persona without what they need, no observable "done when".',
       'Then ask me at most four questions about the gaps, each with the answer you would recommend.',
-      'With my answers, update REQUIREMENTS.md in my words and show me the change before you save it. Never invent requirements: what I did not say goes to section 5 as an open question.',
+      'With my answers, update REQUIREMENTS.md in my words and show me the change before you save it. Never invent requirements: what I did not say stays open, marked `[OPEN: question]`.',
+      'Make it traceable while you are at it: each use case a heading with an id and a priority (`### UC1 Short title (P1)`), each check in "Done when" an id with Given/When/Then (`- **AC1** (UC1) Given ..., when ..., then ...`). Keep ids that exist; never renumber them.',
       'Do not plan yet. I send it to planning from the board when it is ready.',
     ].join('\n');
   }
@@ -1511,7 +1512,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
       '2. If something the plan needs is missing or contradictory, ask me first: at most four questions, each with the answer you recommend. Never invent requirements; an open question stays open in the plan.',
       `3. Shape: ${shapeText}`,
       '4. Components: 5 to 9 per plan, each a part one agent can own, as `## Title {#id}` with `files:` (what it owns) and `needs:` (what it builds on). Titles are verb-led and concrete.',
-      '5. Tasks: `- [ ] Title {#id}` small enough for one agent, in dependency order; put each task\'s "done when" (from section 6) on its `tech:` line. Carry the open questions of section 5 over as a short list under the plan\'s title.',
+      '5. Tasks: `- [ ] Title {#id}` small enough for one agent, in dependency order; put each task\'s "done when" (from section 6) on its `tech:` line, and the requirement ids it delivers on a `meets: [UC1, AC1]` line. Every UC and AC of REQUIREMENTS.md belongs to at least one task. Carry the open questions (section 5 and `[OPEN: ...]`) over as a short list under the plan\'s title.',
       open ? `6. The plan has ${plural(open, 'task')} already: keep its structure, ids and tasks; add to it, never rewrite or delete.` : '6. There is no plan yet, or only the skeleton: replace the skeleton.',
       '7. Show me a short summary first (plans, components, number of tasks) and ask before you write any plan file. After writing, run `npm run plan:check` (or `node .agentviz/cli.js check`).',
     ].join('\n');
@@ -1544,6 +1545,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
         <p class="req-state" style="margin:8px 0 0">${rq.written} of ${rq.total} sections written. ${state}${rq.example ? ' The worked example is still in the file: delete it once yours is written.' : ''}</p></div>
         <ul class="req-list">${rows}</ul>
         ${rq.other.length ? `<p class="note" style="margin:0">Also in the file: ${rq.other.map(o => esc(o.title)).join(', ')}.</p>` : ''}
+        ${traceHtml(s, rq)}
         <div class="req-acts">
           <h3>Design it with Claude</h3>
           <p class="hint">An agent reads the file and the code, says what is unclear, asks you up to four questions and writes your answers back in your words.</p>
@@ -1559,6 +1561,23 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
         </div>
       </div>
       <article class="card md" aria-label="REQUIREMENTS.md">${docHtml(rq)}</article>
+    </div>`;
+  }
+  /** The requirement ids (UC1, AC1, ...) and the tasks that deliver them (`meets:`), and the points still open. */
+  function traceHtml(s, rq) {
+    const ids = rq.ids || [], open = rq.open || [];
+    if (!ids.length && !open.length) return '';
+    const cv = rq.coverage || { total: 0, done: 0, planned: 0, unplanned: 0 };
+    const icon = r => r.state === 'done' ? `<span class="ic done">${ICON.check}</span>` : r.state === 'planned' ? `<span class="ic ${r.tasks.some(t => t.status === 'active') ? 'active' : 'planned'}"></span>` : '<span class="ic need"></span>';
+    const says = r => !r.tasks.length ? 'not in the plan yet' : `${plural(r.tasks.length, 'task')}, ${r.tasks.filter(t => t.status === 'done').length} done`;
+    const rows = ids.map(r => `<li>${icon(r)}<div><b><span class="n">${esc(r.id)}</span>${esc(r.text.replace(/\s*\(P\d\)\s*$/, '') || r.id)}</b><small class="${r.state === 'unplanned' ? 'attn' : ''}">${says(r)}${r.priority ? ` · P${r.priority}` : ''}</small>${r.tasks.length ? `<p>${r.tasks.map(t => esc(t.title)).join(' · ')}</p>` : ''}</div><span class="go">${fileLink(s, rq.file, r.line, 'Edit')}</span></li>`).join('');
+    const opens = open.map(o => `<li><span class="ic need"></span><div><b>${esc(o.text || 'Open point')}</b><small class="attn">open</small></div><span class="go">${fileLink(s, rq.file, o.line, 'Edit')}</span></li>`).join('');
+    return `<div class="req-acts">
+      <h3>Requirements in the plan</h3>
+      ${ids.length ? `<p class="hint">${cv.done} of ${cv.total} done, ${cv.planned} planned, ${cv.unplanned ? `<span class="attn">${cv.unplanned} not in the plan</span>` : 'none missing in the plan'}. Tasks name the ids they deliver on a <code>meets:</code> line.</p>` : ''}
+      ${rows ? `<ul class="req-list">${rows}</ul>` : ''}
+      ${(rq.unknown || []).length ? `<p class="hint attn">Tasks name ids the file does not define: ${rq.unknown.map(esc).join(', ')}.</p>` : ''}
+      ${opens ? `<h3>Still open</h3><ul class="req-list">${opens}</ul>` : ''}
     </div>`;
   }
   /** The file rendered; its sections get anchors and say when they are empty, the worked example folds away. */

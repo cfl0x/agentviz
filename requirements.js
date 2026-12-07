@@ -9,6 +9,11 @@
  *   5 Constraints and open questions   6 Done when
  * A section counts as written when it holds text besides its HTML comment. A block headed "## Example" is the worked
  * sample of the template: it counts for nothing. Sections 1 and 3 written: ready for planning.
+ *
+ * Requirement ids make the idea traceable: a heading or list item that starts with an id (`### UC1 Order PDF to order
+ * (P1)`, `- **AC1** Given ..., when ..., then ...`) defines it; tasks in PLAN.md name the ids they deliver on a
+ * `meets: [UC1, AC1]` line. `[OPEN: ...]` marks what is still undecided. The board shows which id is in the plan
+ * and done, and which is not planned yet.
  */
 const fs = require('fs');
 const path = require('path');
@@ -32,7 +37,8 @@ const TEMPLATE = `# Requirements: <title>
 > Delete the "Example" block when you have written your own.
 
 ## 1. Business goal and use case
-<!-- Why does this exist? What problem does it solve, what happens today without it? One use case per heading. -->
+<!-- Why does this exist? What problem does it solve, what happens today without it?
+     One use case per heading with an id and a priority: ### UC1 Short title (P1). P1 alone must already be worth having. -->
 
 ## 2. User persona
 <!-- Who uses it? Role, what they do day to day, what they care about, how technical they are. -->
@@ -44,10 +50,10 @@ const TEMPLATE = `# Requirements: <title>
 <!-- Systems, APIs, services, auth, volumes, existing code or issues. "Don't know" is a valid answer. -->
 
 ## 5. Constraints and open questions
-<!-- Deadlines, who must approve, what you are unsure about. -->
+<!-- Deadlines, who must approve, what you are unsure about. Mark undecided points in any section with [OPEN: question]. -->
 
 ## 6. Done when
-<!-- How do we know it works? Two or three observable checks. -->
+<!-- How do we know it works? Observable checks with an id: - **AC1** (UC1) Given ..., when ..., then ... -->
 
 ---
 
@@ -55,7 +61,12 @@ const TEMPLATE = `# Requirements: <title>
 
 ### Business goal and use case
 Company X receives purchase orders as PDFs by e-mail and types them into its order system by hand: 20 minutes per order, frequent typos.
-Use case 1: an order PDF arrives, the system creates the order and tells the clerk the result.
+
+#### UC1 Order PDF becomes an order (P1)
+An order PDF arrives, the system creates the order and tells the clerk the result.
+
+#### UC2 Doubtful orders wait for review (P2)
+An order with a missing or doubtful field goes to a review list instead of the order system.
 
 ### User persona
 Jane Doe, sales clerk at Company X. Works in the order system all day, not technical, wants to see only the orders that need her attention.
@@ -68,14 +79,16 @@ Jane Doe, sales clerk at Company X. Works in the order system all day, not techn
 The order system has a documented REST API; the mailbox is reachable over IMAP.
 
 ### Constraints and open questions
-Live before the end of the quarter. Open: who maintains the customer number mapping?
+Live before the end of the quarter. [OPEN: who maintains the customer number mapping?]
 
 ### Done when
-- 10 sample PDFs create 10 correct orders.
-- A PDF with an unknown customer lands in the review list, not in the order system.
+- **AC1** (UC1) Given 10 sample PDFs, when they arrive by e-mail, then 10 correct orders exist.
+- **AC2** (UC2) Given a PDF with an unknown customer, when it arrives, then it is in the review list and not in the order system.
 `;
 
 const stripComments = s => s.replace(/<!--[\s\S]*?-->/g, '');
+/** An id defined at the start of a heading or a list item: `### UC1 Title (P1)`, `- **AC2** (UC1) Given ...`, `- FR-3: ...`. */
+const ID_RE = /^(?:#{2,5}\s+|\s*[-*+]\s+|\s*\d+[.)]\s+)(?:\*\*)?((?:UC|AC|FR|NFR|SC)-?\d+)(?:\*\*)?(?![\w-])[:.)\s-]*(.*)$/i;
 const words = s => (s.match(/[\p{L}\p{N}][\p{L}\p{N}'’-]*/gu) || []).length;
 
 /** The file in parts: title, the six sections (line, words, written or not), other headings, the example block. */
@@ -102,8 +115,32 @@ function parse(text) {
   });
   const other = heads.filter((h, i) => !taken.has(i) && !isExample(h)).map(h => ({ title: h.text, line: h.line }));
   const written = sections.filter(x => x.written).length;
+  // requirement ids and open points, outside fenced code, comments and the worked example
+  const exFrom = exIdx >= 0 ? heads[exIdx].line : Infinity;
+  const exTo = exIdx >= 0 && exIdx + 1 < heads.length ? heads[exIdx + 1].line : Infinity;
+  const ids = [], open = [], seen = new Set();
+  fence = false;
+  let comment = false;
+  lines.forEach((raw, i) => {
+    if (/^\s*(```|~~~)/.test(raw)) { fence = !fence; return; }
+    const n = i + 1;
+    if (fence || (n >= exFrom && n < exTo)) return;
+    // comments out, also when they span lines
+    let l = '';
+    for (let rest = raw; rest;) {
+      if (comment) { const e = rest.indexOf('-->'); if (e < 0) { rest = ''; } else { comment = false; rest = rest.slice(e + 3); } }
+      else { const s = rest.indexOf('<!--'); if (s < 0) { l += rest; rest = ''; } else { l += rest.slice(0, s); comment = true; rest = rest.slice(s + 4); } }
+    }
+    if (!l.trim()) return;
+    const m = l.match(ID_RE);
+    if (m) {
+      const id = m[1].toUpperCase().replace('-', '');
+      if (!seen.has(id)) { seen.add(id); const rest = m[2].trim(); const p = rest.match(/\(P(\d)\)|\bP(\d)\b/); ids.push({ id, kind: id.replace(/\d+$/, ''), text: rest.replace(/\*\*/g, '').trim(), priority: p ? Number(p[1] || p[2]) : null, line: n }); }
+    }
+    for (const o of l.matchAll(/\[OPEN(?::\s*([^\]]*))?\]/gi)) open.push({ text: (o[1] || '').trim(), line: n });
+  });
   return {
-    title, sections, other, written, total: sections.length,
+    title, sections, other, written, total: sections.length, ids, open,
     example: exIdx >= 0 ? { line: heads[exIdx].line } : null,
     ready: sections.filter(x => x.required).every(x => x.written),
   };
@@ -121,6 +158,23 @@ function read(root) {
   return { file: FILE, exists: true, at: st.mtimeMs, cut, markdown: text, ...parse(text) };
 }
 
+/**
+ * Each requirement id with the tasks that name it on their `meets:` line: planned (some task), done (all of its tasks
+ * done), or not planned. Ids the tasks name that REQUIREMENTS.md does not define are listed as unknown.
+ */
+function trace(rq, tasks) {
+  if (!rq?.exists || !rq.ids) return rq;
+  const pub = t => ({ id: t.id, title: t.title, status: t.status, plan: t.plan || null, line: t.line });
+  const ids = rq.ids.map(r => {
+    const ts = tasks.filter(t => (t.meets || []).includes(r.id)).map(pub);
+    return { ...r, tasks: ts, state: !ts.length ? 'unplanned' : ts.every(t => t.status === 'done') ? 'done' : 'planned' };
+  });
+  const known = new Set(rq.ids.map(r => r.id));
+  const unknown = [...new Set(tasks.flatMap(t => (t.meets || []).filter(x => !known.has(x))))];
+  const count = k => ids.filter(r => r.state === k).length;
+  return { ...rq, ids, unknown, coverage: { total: ids.length, done: count('done'), planned: count('planned'), unplanned: count('unplanned') } };
+}
+
 /** Writes the template, never over an existing file. */
 function create(root) {
   const file = path.join(root, FILE);
@@ -131,4 +185,4 @@ function create(root) {
   return { ok: true, file: FILE };
 }
 
-module.exports = { FILE, SECTIONS, TEMPLATE, parse, read, create };
+module.exports = { FILE, SECTIONS, TEMPLATE, parse, read, create, trace };

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.5: Statistics that stay
+
+- Statistics persist per project: lines, tokens, agent and idle hours, tasks finished and commits are kept per day in the repository's state folder (`stats.json`), so they survive Claude Code cleaning up its transcripts. The dashboard gets a "Project to date" card with totals and a history (30 days, 12 weeks, all).
+
 ## 1.3.4: Consolidated views for better oversight
 
 - Four pages instead of seven: the dashboard (which agents work on what, and agents, lines, idle time and tokens over the day by the hour and over the week), Plans (all plans at a glance, each one in detail with its components and tasks by phase), the map, and requirements.

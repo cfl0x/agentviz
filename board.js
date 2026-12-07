@@ -318,7 +318,7 @@ function build(loc, { runTests = false, now = Date.now(), gitCache = {}, tickCac
     plans, duplicates: plan.duplicates, decisions: plan.decisions,
     requirements: requirements.read(root),
     // tokens, cost, output and the day's timeline; who needs their person
-    kpi: kpi.figures({ root, sessions, events, tasks, now, cache: tickCache.kpi = tickCache.kpi || {} }),
+    kpi: kpi.figures({ root, stateDir, sessions, events, tasks, now, cache: tickCache.kpi = tickCache.kpi || {} }),
     attention: kpi.attention(sessions, now),
   };
 }

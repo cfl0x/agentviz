@@ -1,4 +1,32 @@
 'use strict';
+/** The statistics outlive the transcripts: per day and field the highest value ever seen is kept in the state directory. */
+const LEDGER_FIELDS = ['written', 'erased', 'busy', 'wait', 'agents', 'tokens', 'output', 'cacheRead', 'answers', 'cost', 'done', 'commits', 'added', 'removed'];
+function remember(stateDir, rows, now) {
+  const file = stateDir && path.join(stateDir, 'stats.json');
+  let kept = {};
+  if (file) { try { kept = JSON.parse(fs.readFileSync(file, 'utf8')).days || {}; } catch {} }
+  const merged = {};
+  let changed = false;
+  for (const row of rows) {
+    const old = kept[row.day] || {}, m = { day: row.day };
+    for (const f of LEDGER_FIELDS) { m[f] = Math.max(row[f] || 0, old[f] || 0); if (m[f] !== (old[f] || 0)) changed = true; }
+    merged[row.day] = m;
+  }
+  for (const d of Object.keys(kept)) if (!merged[d]) merged[d] = { day: d, ...Object.fromEntries(LEDGER_FIELDS.map(f => [f, kept[d][f] || 0])) };
+  if (file && changed) {
+    try { fs.mkdirSync(stateDir, { recursive: true }); const tmp = file + '.' + process.pid + '.tmp'; fs.writeFileSync(tmp, JSON.stringify({ version: 1, days: merged })); fs.renameSync(tmp, file); } catch {}
+  }
+  return Object.keys(merged).sort().map(d => merged[d]);
+}
+
+/** Totals over the whole history: since the first active day. */
+function projectOf(ledger) {
+  const active = ledger.filter(d => LEDGER_FIELDS.some(f => d[f]));
+  const totals = Object.fromEntries(LEDGER_FIELDS.map(f => [f, active.reduce((s, d) => s + d[f], 0)]));
+  totals.activeDays = active.length;
+  return { since: active[0]?.day || null, days: active, totals };
+}
+
 /**
  * The figures behind the board, from what already exists: Claude Code transcripts (token usage of every answer, with
  * its model and time), the hook events (claims, ticks, fall-backs) and git (commits and lines per day).
@@ -194,7 +222,7 @@ const median = xs => { if (!xs.length) return null; const s = [...xs].sort((a, b
  * All figures for the board. `sessions` are the board's sessions (with transcript files resolved by the caller as
  * `file`), `events` the hook events, `tasks` the board's tasks.
  */
-function figures({ root, sessions, events, tasks, now = Date.now(), days = 60, cache = {} }) {
+function figures({ root, sessions, events, tasks, now = Date.now(), days = 400, stateDir = null, cache = {} }) {
   const today = day(now);
   const since = now - days * 86400e3;
   const held = holdings(events, now);
@@ -289,9 +317,12 @@ function figures({ root, sessions, events, tasks, now = Date.now(), days = 60, c
   const written = tasks.filter(t => t.stage === 'done' && byTask[t.id]?.added);
   const linesPerTask = written.length ? written.reduce((s, t) => s + byTask[t.id].added, 0) / written.length : null;
 
+  const ledger = remember(stateDir, dayList.map(d => ({ day: d, written: Math.round(lineDays[d]?.added || 0), erased: Math.round(lineDays[d]?.removed || 0), busy: busyDays[d] || 0, wait: waitDays[d] || 0, agents: agentsOn(d), tokens: byDay[d]?.fresh || 0, output: byDay[d]?.output || 0, cacheRead: byDay[d]?.cacheRead || 0, answers: byDay[d]?.answers || 0, cost: byDay[d]?.cost || 0, done: done[d] || 0, commits: cache.git.days[d]?.commits || 0, added: cache.git.days[d]?.added || 0, removed: cache.git.days[d]?.removed || 0 })), now);
+
   return {
     // written/erased: lines the agents wrote and removed; added/removed/commits: what git holds
-    days: dayList.map(d => ({ day: d, written: Math.round(lineDays[d]?.added || 0), erased: Math.round(lineDays[d]?.removed || 0), busy: busyDays[d] || 0, wait: waitDays[d] || 0, agents: agentsOn(d), tokens: byDay[d]?.fresh || 0, output: byDay[d]?.output || 0, cacheRead: byDay[d]?.cacheRead || 0, answers: byDay[d]?.answers || 0, cost: byDay[d]?.cost || 0, done: done[d] || 0, commits: cache.git.days[d]?.commits || 0, added: cache.git.days[d]?.added || 0, removed: cache.git.days[d]?.removed || 0 })),
+    days: ledger.slice(-60),
+    project: projectOf(ledger),
     total: { ...total, hit: hit(total) }, today: { ...todayT, hit: hit(todayT) },
     byAgent, byTask, byPlan, byModel,
     tokensPerFinishedTask: perTask, costPerFinishedTask: costPerTask, linesPerFinishedTask: linesPerTask, pricesAsOf: '2026-11-03', leadTimeMedian: median(lead), leadTimes: lead, rework,

@@ -410,6 +410,12 @@
       <div class="tiles" id="ov-tiles"></div>
       <div class="card" id="attn-card" hidden><h2>Needs you</h2><div id="attn"></div></div>
       <div class="card"><h2>Agents <span class="sub" id="agents-sum"></span><span class="end chart-key"><span><i class="sw busy"></i>busy</span><span><i class="sw wait"></i>idle</span><span><i class="sw tick"></i>task finished</span></span></h2><div id="agents"></div><details class="past" id="past" hidden><summary></summary><ul></ul></details></div>
+      <div class="card" id="project-card" hidden><h2>Project to date <span class="sub" id="project-sub"></span><span class="end seg" id="project-range" role="group" aria-label="History range"><button type="button" data-range="30">30 days</button><button type="button" data-range="12w">12 weeks</button><button type="button" data-range="all">All</button></span></h2>
+        <div class="tiles" id="project-tiles"></div>
+        <div class="plot-l chart-key"><span><i class="sw busy"></i>agents at work</span></div><div class="plot small" id="plot-project-agents"></div>
+        <div class="plot-l chart-key"><span><i class="sw tok"></i>input tokens</span><span><i class="sw lines"></i>output tokens</span></div><div class="plot mid" id="plot-project-tokens"></div>
+        <p class="note">Kept in the repository's state folder, so it stays when Claude Code cleans up its transcripts.</p>
+      </div>
       <div class="grid2">
         <div class="card" id="day-card"><h2>Today <span class="sub">by the hour</span></h2>
           <div class="plot-l chart-key"><span><i class="sw busy"></i>agents at work</span></div><div class="plot small" id="plot-day-agents"></div>
@@ -1281,7 +1287,45 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
   }
   // ---------- dashboard: the course of the day and of the week ----------
   /** Agents and tokens over time: how many agents worked, and what they read (input) and wrote (output). */
+  let projRange = store.get('range') || '30';
+  function projectFrom(ds) {
+    const F = ['written', 'erased', 'busy', 'wait', 'tokens', 'output', 'done', 'commits'];
+    const days = (ds || []).filter(d => F.some(f => d[f]));
+    const totals = Object.fromEntries(F.map(f => [f, days.reduce((a, d) => a + (d[f] || 0), 0)])); totals.activeDays = days.length;
+    return { since: days[0]?.day, days, totals };
+  }
+  function drawProject(s) {
+    const P = s.kpi?.project || projectFrom(s.kpi?.days), card = $('project-card');
+    card.hidden = !P || !P.days.length;
+    if (card.hidden) return;
+    const T = P.totals, IN = 'var(--plan)', OUT = 'var(--done)';
+    $('project-sub').textContent = `since ${new Date(P.since + 'T12:00:00').toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' })} · ${plural(T.activeDays, 'active day')}`;
+    $('project-tiles').innerHTML = [
+      tile('Lines written', fmtN(T.written), '', T.erased ? `${fmtN(T.erased)} removed` : 'by the agents'),
+      tile('Tokens', fmtTok(T.tokens), '', `${fmtTok(T.tokens - T.output)} in · ${fmtTok(T.output)} out`),
+      tile('Agent hours', fmtH(T.busy), '', T.wait ? `idle ${fmtH(T.wait)}` : 'no idle time'),
+      tile('Tasks finished', fmtN(T.done), '', `${plural(T.commits, 'commit')}`),
+    ].join('');
+    for (const b of $('project-range').children) b.setAttribute('aria-pressed', String(b.dataset.range === projRange));
+    let rows = P.days.slice();
+    if (projRange === '30') rows = rows.slice(-30);
+    const weekly = projRange !== '30';
+    if (weekly) {   // one bar per week, Monday first
+      const wk = {};
+      for (const d of rows) {
+        const t = new Date(d.day + 'T12:00:00'); t.setDate(t.getDate() - ((t.getDay() + 6) % 7));
+        const key = kpiDay(t.getTime()), w = wk[key] = wk[key] || { day: key, agents: 0, tokens: 0, output: 0 };
+        w.agents = Math.max(w.agents, d.agents); w.tokens += d.tokens; w.output += d.output;
+      }
+      rows = Object.values(wk).sort((a, b) => a.day < b.day ? -1 : 1);
+      if (projRange === '12w') rows = rows.slice(-12);
+    }
+    const lab = rows.map(d => new Date(d.day + 'T12:00:00').toLocaleDateString([], { day: 'numeric', month: 'short' }));
+    chart($('plot-project-agents'), { labels: lab, bars: [{ name: weekly ? 'most agents in a day' : 'agents', values: rows.map(d => d.agents), color: 'var(--work)' }], ticks: [0, 1], exact: true });
+    chart($('plot-project-tokens'), { labels: lab, bars: [{ name: 'input', values: rows.map(d => d.tokens - d.output), color: IN }, { name: 'output', values: rows.map(d => d.output), color: OUT }], fmt: fmtTok });
+  }
   function drawCourse(s) {
+    drawProject(s);
     const k = s.kpi;
     $('day-card').hidden = $('week-card').hidden = !k;
     if (!k) return;
@@ -1485,9 +1529,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
   // pages, periods, editor links inside VS Code, hand-off to Claude Code, notifications
   document.addEventListener('click', e => {
-    const el = e.target.closest('[data-page],[data-open-plan],[data-file],[data-theme-set],[data-act="handoff"],[data-act="notify"]');
+    const el = e.target.closest('[data-page],[data-open-plan],[data-file],[data-theme-set],[data-range],[data-act="handoff"],[data-act="notify"]');
     if (!el) return;
     const d = el.dataset;
+    if (d.range) { projRange = d.range; store.set('range', d.range); drawProject(state); return; }
     if (d.themeSet) { store.set('theme', d.themeSet); applyTheme(); return; }
     if (d.openPlan !== undefined) { openPlan(d.openPlan || null); return; }
     if (d.page) { setPage(d.page); return; }

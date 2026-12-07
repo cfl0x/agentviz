@@ -89,3 +89,16 @@ test('repoSegments keeps paths inside the repository', () => {
   assert.equal(st.repoSegments('C:/x'), null);
   assert.equal(st.repoSegments(''), null);
 });
+
+test('open questions on the Inbox: counted in the status bar, each new one once', () => {
+  const q = (id, extra = {}) => ({ id, from: { agent: 'claude#a' }, text: 'REST or OData?', answer: null, done: false, ...extra });
+  const state = { repo: 'demo', sessions: [], inbox: { questions: [q('q1'), q('q2', { answer: { text: 'REST' } }), q('q3', { done: true })] } };
+  assert.equal(st.statusOf(state).questions, 1);
+  assert.match(st.statusOf(state).text, /1 question/);
+  let r = st.newQuestions(null, state);
+  assert.deepEqual(r.fresh.map(x => x.id), ['q1']);
+  r = st.newQuestions(r.ids, state);
+  assert.equal(r.fresh.length, 0);
+  assert.equal(st.questionMessage(st.questions(state)[0]), 'claude#a asks: REST or OData?');
+  assert.equal(st.questions({}).length, 0);
+});

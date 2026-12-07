@@ -18,8 +18,10 @@
  *   PostToolUse  records the file as activity of its components; a PLAN.md edit records every changed task status as
  *                this session's claim / done / blocked event. Reports overlap with other sessions to the agent.
  *                Releases the deploy lock after the deploy command.
- *   SessionStart tells the agent which tasks other live sessions hold.
- *   Stop         heartbeat (never blocks: an agent waiting for an answer is still working).
+ *   SessionStart tells the agent which tasks other live sessions hold, and the inbox messages of the last day that concern it.
+ *   UserPromptSubmit / PostToolUse   hand the agent new inbox messages that concern it (see inbox.js), each once.
+ *   Stop         heartbeat. Holds the agent once when its person's answer or directive arrived and has not been shown:
+ *                the agent reads it before it stops (never twice in a row).
  *   SessionEnd   releases this session's claims and locks, and those of its subagents.
  *   SubagentStart / SubagentStop   start and end of a subagent's agent; its claims are released at the end.
  *
@@ -28,11 +30,13 @@
 const fs = require('fs');
 const path = require('path');
 const lib = require('./lib');
+const inbox = require('./inbox');
 
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 /** Commands that must not run twice at once in one target; AGENTVIZ_LOCK_COMMANDS (a regular expression) replaces the default. */
 const DEPLOY_RE = new RegExp(process.env.AGENTVIZ_LOCK_COMMANDS || '\\b(cf\\s+(deploy|push|undeploy|bg-deploy|blue-green-deploy)|helm\\s+(install|upgrade|uninstall)|kubectl\\s+(apply|delete|rollout)|terraform\\s+(apply|destroy)|pulumi\\s+(up|destroy))\\b');
 const DEPLOY_LOCK = 'deploy';
+const INBOX_HINT = 'To tell other agents what they need (an interface you changed, a decision, a warning, a handover): `node .agentviz/cli.js note "..." --component <id>`. To ask your person without stopping your work: `node .agentviz/cli.js ask "..."` (add --wait 5m only when you cannot go on without the answer).';
 /** refuse (default): an edit to a component's file needs a [~] task of that component; warn: only a note afterwards; off: nothing. */
 const REQUIRE_CLAIM = (process.env.AGENTVIZ_REQUIRE_CLAIM || 'refuse').trim().toLowerCase();
 
@@ -79,6 +83,17 @@ function othersSummary(view, self, now) {
   const lines = [];
   for (const c of view.claims.filter(x => !lib.related(x.session, self))) lines.push(`- ${c.by} holds #${c.task} (claimed ${ago(now - c.at)} ago)`);
   return lines;
+}
+
+/** New inbox messages for the agent, marked as shown; '' when there are none. Never throws. */
+function deliver(stateDir, session, now, opts = {}) {
+  try {
+    const rv = lib.reduce(lib.readEvents(stateDir, now), now);
+    const { items, more } = inbox.pending(inbox.readAll(stateDir, now), session, rv, { now, since: now - inbox.FRESH_MS, ...opts });
+    if (!items.length) return '';
+    inbox.markDelivered(stateDir, session, items.map(x => x.id), now);
+    return inbox.format(items, more);
+  } catch { return ''; }
 }
 
 /** Ends agents: their live claims fall back to the previous status, then an end event; the deploy lock is released. */
@@ -138,11 +153,25 @@ function main() {
     const lock = lib.readLock(stateDir, DEPLOY_LOCK);
     if (lock && lock.session !== session && lock.expiresAt > now) others.push(`- ${lock.agent} is deploying (since ${ago(now - lock.at)})`);
     if (lib.syncPlan(root, stateDir, now)) others.push('- PLAN.md statuses were brought in line with the other sessions; read it before editing.');
-    tell('SessionStart', others.length ? `You are ${agent}. Other agents are working on this repository:\n${others.join('\n')}\nPick tasks nobody holds; mark yours [~] in PLAN.md (with a by: line) and save it BEFORE you edit any file: edits to a component's files are refused until you hold a task of that component.` : `You are ${agent}. No other agent holds a task in PLAN.md right now. Mark the task you work on [~] in PLAN.md (with a by: line) and save it BEFORE you edit any file: edits to a component's files are refused until you hold a task of that component.`);
+    const mail = deliver(stateDir, session, now, { max: 5 });
+    tell('SessionStart', (others.length ? `You are ${agent}. Other agents are working on this repository:\n${others.join('\n')}\nPick tasks nobody holds; mark yours [~] in PLAN.md (with a by: line) and save it BEFORE you edit any file: edits to a component's files are refused until you hold a task of that component.` : `You are ${agent}. No other agent holds a task in PLAN.md right now. Mark the task you work on [~] in PLAN.md (with a by: line) and save it BEFORE you edit any file: edits to a component's files are refused until you hold a task of that component.`) + (mail ? `\n\n${mail}` : '') + '\n\n' + INBOX_HINT);
     return;
   }
 
-  if (kind === 'Stop') { lib.append(stateDir, { ...base, type: 'heartbeat' }); return; }
+  if (kind === 'UserPromptSubmit') {
+    lib.append(stateDir, { ...base, type: 'heartbeat' });
+    tell('UserPromptSubmit', deliver(stateDir, session, now));
+    return;
+  }
+
+  if (kind === 'Stop') {
+    lib.append(stateDir, { ...base, type: 'heartbeat' });
+    if (!ev.stop_hook_active) {
+      const mail = deliver(stateDir, session, now, { kinds: ['answer', 'directive'] });
+      if (mail) process.stdout.write(JSON.stringify({ decision: 'block', reason: mail }));
+    }
+    return;
+  }
 
   if (kind === 'SubagentStart') { if (ev.agent_id) lib.append(stateDir, { ...base, type: 'start' }); return; }
 
@@ -197,7 +226,7 @@ function main() {
     // a shell command can change PLAN.md too (sed, a script): its status changes count like an Edit's; a sub-plan is a
     // plan file like PLAN.md
     const planChanged = rel === 'PLAN.md' || ev.tool_name === 'Bash' || (!!rel && /(^|\/)PLAN\.md$/i.test(rel) && lib.isPlanFile(root, rel));
-    if (!rel && !planChanged) { lib.append(stateDir, { ...base, type: 'heartbeat' }); return; }
+    if (!rel && !planChanged) { lib.append(stateDir, { ...base, type: 'heartbeat' }); tell('PostToolUse', deliver(stateDir, session, now)); return; }
     const plan = planOf(root);
     const notes = [];
     if (planChanged) {
@@ -230,7 +259,8 @@ function main() {
       }
     }
     lib.syncPlan(root, stateDir, now);
-    tell('PostToolUse', [...new Set(notes)].join('\n'));
+    const mail = deliver(stateDir, session, now);
+    tell('PostToolUse', [[...new Set(notes)].join('\n'), mail].filter(Boolean).join('\n\n'));
   }
 }
 

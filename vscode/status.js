@@ -71,14 +71,34 @@ function newlyWaiting(prev, state) {
   return { fresh: prev ? now.filter(w => !prev.has(w.key)) : now, keys };
 }
 
+/** The agents' open questions on the board's Inbox: [{ id, from, text }]. */
+function questions(state) {
+  const qs = state && state.inbox && Array.isArray(state.inbox.questions) ? state.inbox.questions : [];
+  return qs.filter(q => q && !q.answer && !q.done).map(q => ({ id: String(q.id), from: String(q.from && q.from.agent || 'an agent'), text: String(q.text || '') }));
+}
+
+/** Questions that were not open at the last poll. `prev` is the Set of ids returned as `ids` last time. */
+function newQuestions(prev, state) {
+  const now = questions(state);
+  return { fresh: prev ? now.filter(q => !prev.has(q.id)) : now, ids: new Set(now.map(q => q.id)) };
+}
+
+/** The notification line for a new question. */
+function questionMessage(q) {
+  const t = q.text.replace(/\s+/g, ' ').trim();
+  return `${q.from} asks: ${t.length > 200 ? `${t.slice(0, 199)}…` : t}`;
+}
+
 /** The status bar: text and tooltip from a /api/state answer (null while the server is not up). */
 function statusOf(state) {
-  if (!state) return { text: '$(circle-outline) AgentViz', tooltip: 'AgentViz: the board is not running', working: 0, waiting: 0 };
+  if (!state) return { text: '$(circle-outline) AgentViz', tooltip: 'AgentViz: the board is not running', working: 0, waiting: 0, questions: 0 };
   const w = working(state).length;
   const ws = waiting(state);
   const parts = [];
   if (w) parts.push(`${w} working`);
   if (ws.length) parts.push(`${ws.length} ${ws.length === 1 ? 'waits' : 'wait'} for you`);
+  const qs = questions(state);
+  if (qs.length) parts.push(`${qs.length} ${qs.length === 1 ? 'question' : 'questions'}`);
   const text = parts.length ? `$(pulse) ${parts.join(', ')}` : '$(circle-outline) AgentViz';
   const sum = state.summary || {};
   const total = Number(sum.total) || 0;
@@ -87,8 +107,9 @@ function statusOf(state) {
   lines.push(total ? `Plan: ${done}/${total} done (${Math.round((done / total) * 100)}%)` : 'Plan: no tasks yet');
   lines.push(`${w} working`);
   if (ws.length) lines.push(`Waiting for you: ${ws.map(x => x.name).join(', ')}`);
+  if (qs.length) lines.push(`Open questions on the Inbox: ${qs.length}`);
   lines.push('Click to open the board');
-  return { text, tooltip: lines.join('\n'), working: w, waiting: ws.length };
+  return { text, tooltip: lines.join('\n'), working: w, waiting: ws.length, questions: qs.length };
 }
 
 /** The notification line for an agent that starts waiting. */
@@ -127,4 +148,4 @@ function repoSegments(rel) {
   return segs;
 }
 
-module.exports = { works, working, waiting, newlyWaiting, statusOf, waitMessage, truncatePrompt, parseBoardUrl, repoSegments, PROMPT_MAX, SHORTENED };
+module.exports = { works, working, waiting, newlyWaiting, questions, newQuestions, questionMessage, statusOf, waitMessage, truncatePrompt, parseBoardUrl, repoSegments, PROMPT_MAX, SHORTENED };

@@ -250,7 +250,7 @@ test('setup copies agentviz into .agentviz and points the hooks and scripts ther
   const again = spawnSync(process.execPath, [path.join(dir, '.agentviz', 'cli.js'), 'setup', '--no-board'], { cwd: dir, encoding: 'utf8' });
   assert.equal(again.status, 0, again.stderr);
   const hooks = fs.readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8').match(/agentviz\/hook\.js/g);
-  assert.equal(hooks.length, 7, 'running setup again adds no second hook (seven events)');
+  assert.equal(hooks.length, 8, 'running setup again adds no second hook (eight events)');
 });
 
 test('subagents: nested under their session, no conflict with their parent, a conflict between siblings', () => {

@@ -32,6 +32,7 @@ const kpi = require('./kpi');
 const actions = require('./actions');
 const requirements = require('./requirements');
 const ext = require('./ext');
+const inbox = require('./inbox');
 const crypto = require('crypto');
 
 const args = process.argv.slice(2);
@@ -321,10 +322,34 @@ function build(loc, { runTests = false, now = Date.now(), gitCache = {}, tickCac
     requirements: requirements.read(root),
     // panels other tools published, and the DESIGN.md files next to the plans
     ext: ext.read(stateDir), designs: tickCache.designs.list,
+    // notes between agents, questions to the person, the person's answers and directives
+    inbox: inbox.view(inbox.readAll(stateDir, now), view),
     // tokens, cost, output and the day's timeline; who needs their person
     kpi: kpi.figures({ root, stateDir, sessions, events, tasks, now, cache: tickCache.kpi = tickCache.kpi || {} }),
     attention: kpi.attention(sessions, now),
   };
+}
+
+/** The person's side of the inbox, from the board: answer a question, tell agents something, close a message. */
+function talkBack(loc, input, now = Date.now()) {
+  const me = { session: inbox.HUMAN, agent: 'your person' };
+  const records = inbox.readAll(loc.stateDir, now);
+  const re = String(input.re || '');
+  if (input.op === 'answer') {
+    const q = records.find(x => x.kind === 'ask' && x.id === re);
+    if (!q) return { ok: false, error: 'no such question' };
+    return { ok: true, id: inbox.post(loc.stateDir, { kind: 'answer', text: input.text, from: me, to: q.from.session, re, task: q.task, component: q.component }, now).id };
+  }
+  if (input.op === 'directive') {
+    const to = input.to ? String(input.to) : (input.component ? null : 'all');
+    return { ok: true, id: inbox.post(loc.stateDir, { kind: 'directive', text: input.text, from: me, to, component: input.component || null, task: input.task || null }, now).id };
+  }
+  if (input.op === 'done') {
+    if (!records.some(x => x.id === re)) return { ok: false, error: 'no such message' };
+    inbox.markDone(loc.stateDir, re, me, now);
+    return { ok: true };
+  }
+  return { ok: false, error: 'unknown inbox action' };
 }
 
 // ---------- server ----------
@@ -399,10 +424,11 @@ function serve(loc, { port = PORT, tries = PORT_CHOSEN ? 1 : PORT_TRIES, runTest
       let input = {};
       try { input = JSON.parse(body || '{}'); } catch { return send(400, { ok: false, error: 'bad request' }); }
       const id = String(input.task || '');
-      if (name !== 'requirements' && !/^[a-z0-9][a-z0-9-]*$/i.test(id)) return send(400, { ok: false, error: 'no task' });
+      if (name !== 'requirements' && name !== 'inbox' && !/^[a-z0-9][a-z0-9-]*$/i.test(id)) return send(400, { ok: false, error: 'no task' });
       let out;
       try {
         if (name === 'requirements') out = requirements.create(loc.root);   // the template, never over an existing file
+        else if (name === 'inbox') out = talkBack(loc, input);
         else if (name === 'claim') out = actions.claim(loc, id);
         else if (name === 'release') out = actions.release(loc, id);
         else return send(404, { ok: false, error: 'unknown action' });
@@ -467,4 +493,4 @@ function start() {
 
 if (require.main === module) start();
 
-module.exports = { build, serve, start, workingTree, lastCommitFor, sessionName, tickCommits, webOf, capacity, stageOf };
+module.exports = { build, serve, start, talkBack, workingTree, lastCommitFor, sessionName, tickCommits, webOf, capacity, stageOf };

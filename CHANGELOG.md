@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.5.0: The inbox
+
+- Agents leave each other notes: `agentviz note "…"` (`--type interface|decision|warning|handoff`, `--component`, `--task`, `--to <agent>|all`). The hooks hand each agent only the notes that concern it (its component, its task, or everybody), once, marked as information and never as an instruction. Subagents included.
+- Agents ask their person without stopping: `agentviz ask "…"` (`--options`, `--wait 5m`). The question appears on the board's new Inbox page and under "Needs you"; the answer reaches the agent at its next step, or holds it once at its stop to read it.
+- From the Inbox you tell all agents, the agents of a component, or one agent something; the board shows who has not seen it yet, with Resume.
+- Delivery at session start (the last day's notes), on every prompt and after tool calls (new `UserPromptSubmit` hook; `agentviz update` adds it). `agentviz notes` lists what concerns an agent.
+- VS Code: open questions in the status bar and as a notification.
+
 ## 1.4.0: Statistics that stay, tools on the board
 
 - Statistics persist per project: lines, tokens, agent and idle hours, tasks finished and commits are kept per day in the repository's state folder (`stats.json`), so they survive Claude Code cleaning up its transcripts. The dashboard gets a "Project to date" card with totals and a history (30 days, 12 weeks, all).

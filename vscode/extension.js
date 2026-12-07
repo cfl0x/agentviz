@@ -194,6 +194,10 @@ async function poll() {
       const first = b.waitKeys === null;   // agents already waiting when the board came up count as known
       b.waitKeys = keys;
       if (!first && cfg().get('notifyWaiting', true)) for (const w of fresh) notifyWaiting(b, w);
+      const asked = st.newQuestions(b.questionIds, state);
+      const firstQ = b.questionIds === undefined || b.questionIds === null;
+      b.questionIds = asked.ids;
+      if (!firstQ && cfg().get('notifyWaiting', true)) for (const q of asked.fresh) vscode.window.showInformationMessage(st.questionMessage(q), 'Answer on the Board').then(pick => { if (pick) openBoard(b.folder); });
       if (b.panel) b.panel.title = `AgentViz: ${b.repo}`;
     }
   } finally {

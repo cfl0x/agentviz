@@ -285,7 +285,7 @@ test('init registers SubagentStart and SubagentStop', () => {
   const r = spawnSync(process.execPath, [path.join(__dirname, '..', 'cli.js'), 'init'], { cwd: dir, encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
   const hooks = JSON.parse(fs.readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8')).hooks;
-  for (const ev of ['PreToolUse', 'PostToolUse', 'SessionStart', 'Stop', 'SessionEnd', 'SubagentStart', 'SubagentStop']) assert.ok(hooks[ev], ev);
+  for (const ev of ['PreToolUse', 'PostToolUse', 'SessionStart', 'UserPromptSubmit', 'Stop', 'SessionEnd', 'SubagentStart', 'SubagentStop']) assert.ok(hooks[ev], ev);
 });
 
 test('init moves hooks an earlier install left at another copy of agentviz', () => {

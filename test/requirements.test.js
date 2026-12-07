@@ -156,3 +156,22 @@ test('the board traces each id to the tasks that name it on their meets: line', 
   assert.deepEqual(rq.unknown, ['UC9']);
   assert.deepEqual(s.tasks.find(t => t.id === 'api-create').meets, ['UC1', 'AC1']);
 });
+
+test('R ids: requirements and checks are all R-numbers, the template uses them, the older prefixes still count', () => {
+  const r = req.parse([
+    '# Requirements: X', '## 1. Business goal and use case',
+    '### R1 Order PDF becomes an order (P1)', 'text', '### R2 Review list (P3)',
+    '## 6. Done when', '- **R3** (R1) Given a, when b, then c', '- R-4: Given x', '- R3 again is no second id', '- R2D2 is no id', '- UC9 Old id (P2)',
+  ].join('\n'));
+  assert.deepEqual(r.ids.map(i => i.id), ['R1', 'R2', 'R3', 'R4', 'UC9']);
+  assert.deepEqual(r.ids.map(i => i.kind), ['R', 'R', 'R', 'R', 'UC']);
+  assert.equal(r.ids[1].priority, 3);
+  assert.match(req.TEMPLATE, /### R1 Short title \(P1\)/);
+  assert.doesNotMatch(req.TEMPLATE, /\bUC\d|\bAC\d/);
+  const dir = repo();
+  fs.writeFileSync(path.join(dir, 'REQUIREMENTS.md'), '# Requirements: X\n## 1. Business goal and use case\n### R1 Orders (P1)\n### R2 Review (P2)\n## 3. Input and output\nIn, out.\n## 6. Done when\n- **R3** (R1) Given a, when b, then c\n');
+  fs.writeFileSync(path.join(dir, 'PLAN.md'), '# shop\n\n## Order API {#api}\nfiles: [api/**]\n- [x] Create orders {#api-create}\n  meets: [R1, R3]\n- [ ] Unknown {#api-x}\n  meets: [R9]\n');
+  const rq = board.build(lib.locate(dir)).requirements;
+  assert.deepEqual(rq.ids.map(i => `${i.id}:${i.state}`), ['R1:done', 'R2:unplanned', 'R3:done']);
+  assert.deepEqual(rq.unknown, ['R9']);
+});

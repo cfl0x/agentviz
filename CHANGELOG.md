@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.6.1: R-ids for requirements
+
+- Requirements and checks are numbered with one prefix: `R1`, `R2`, … (`### R1 Title (P1)`, `- **R3** (R1) Given ..., when ..., then ...`, `meets: [R1, R3]`). The priority stays `(P1)` to `(P3)`: P1 must have, P2 should have, P3 nice to have. The older UC, AC, FR, NFR and SC ids still count, so existing files keep working.
+- The template, the review and planning briefs and the plan convention use the new ids.
+
 ## 1.6.0: Progress first
 
 - The dashboard opens with the project's progress: the share of the plan done, the tasks by stage, the effort so far (agent hours), per finished task, an estimate for the open tasks at that rate, and the requirements done. Below it the share done and the agent hours by day, and each plan's bar when there are several.

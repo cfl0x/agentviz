@@ -10,9 +10,9 @@
  * A section counts as written when it holds text besides its HTML comment. A block headed "## Example" is the worked
  * sample of the template: it counts for nothing. Sections 1 and 3 written: ready for planning.
  *
- * Requirement ids make the idea traceable: a heading or list item that starts with an id (`### UC1 Order PDF to order
- * (P1)`, `- **AC1** Given ..., when ..., then ...`) defines it; tasks in PLAN.md name the ids they deliver on a
- * `meets: [UC1, AC1]` line. `[OPEN: ...]` marks what is still undecided. The board shows which id is in the plan
+ * Requirement ids make the idea traceable: a heading or list item that starts with an id (`### R1 Order PDF to order
+ * (P1)`, `- **R3** (R1) Given ..., when ..., then ...`) defines it; tasks in PLAN.md name the ids they deliver on a
+ * `meets: [R1, R3]` line. Requirements and checks are all R-numbers; the older UC, AC, FR, NFR and SC ids still count. `[OPEN: ...]` marks what is still undecided. The board shows which id is in the plan
  * and done, and which is not planned yet.
  */
 const fs = require('fs');
@@ -38,7 +38,7 @@ const TEMPLATE = `# Requirements: <title>
 
 ## 1. Business goal and use case
 <!-- Why does this exist? What problem does it solve, what happens today without it?
-     One use case per heading with an id and a priority: ### UC1 Short title (P1). P1 alone must already be worth having. -->
+     One requirement (use case) per heading with an id and a priority: ### R1 Short title (P1). Priority: P1 = must have, alone already worth having; P2 = should have; P3 = nice to have. -->
 
 ## 2. User persona
 <!-- Who uses it? Role, what they do day to day, what they care about, how technical they are. -->
@@ -53,7 +53,7 @@ const TEMPLATE = `# Requirements: <title>
 <!-- Deadlines, who must approve, what you are unsure about. Mark undecided points in any section with [OPEN: question]. -->
 
 ## 6. Done when
-<!-- How do we know it works? Observable checks with an id: - **AC1** (UC1) Given ..., when ..., then ... -->
+<!-- How do we know it works? Observable checks, each with its own id and the requirement it checks: - **R3** (R1) Given ..., when ..., then ... -->
 
 ---
 
@@ -62,10 +62,10 @@ const TEMPLATE = `# Requirements: <title>
 ### Business goal and use case
 Company X receives purchase orders as PDFs by e-mail and types them into its order system by hand: 20 minutes per order, frequent typos.
 
-#### UC1 Order PDF becomes an order (P1)
+#### R1 Order PDF becomes an order (P1)
 An order PDF arrives, the system creates the order and tells the clerk the result.
 
-#### UC2 Doubtful orders wait for review (P2)
+#### R2 Doubtful orders wait for review (P2)
 An order with a missing or doubtful field goes to a review list instead of the order system.
 
 ### User persona
@@ -82,13 +82,13 @@ The order system has a documented REST API; the mailbox is reachable over IMAP.
 Live before the end of the quarter. [OPEN: who maintains the customer number mapping?]
 
 ### Done when
-- **AC1** (UC1) Given 10 sample PDFs, when they arrive by e-mail, then 10 correct orders exist.
-- **AC2** (UC2) Given a PDF with an unknown customer, when it arrives, then it is in the review list and not in the order system.
+- **R3** (R1) Given 10 sample PDFs, when they arrive by e-mail, then 10 correct orders exist.
+- **R4** (R2) Given a PDF with an unknown customer, when it arrives, then it is in the review list and not in the order system.
 `;
 
 const stripComments = s => s.replace(/<!--[\s\S]*?-->/g, '');
-/** An id defined at the start of a heading or a list item: `### UC1 Title (P1)`, `- **AC2** (UC1) Given ...`, `- FR-3: ...`. */
-const ID_RE = /^(?:#{2,5}\s+|\s*[-*+]\s+|\s*\d+[.)]\s+)(?:\*\*)?((?:UC|AC|FR|NFR|SC)-?\d+)(?:\*\*)?(?![\w-])[:.)\s-]*(.*)$/i;
+/** An id defined at the start of a heading or a list item: `### R1 Title (P1)`, `- **R3** (R1) Given ...`, `- FR-3: ...`. Older prefixes (UC, AC, FR, NFR, SC) still count. */
+const ID_RE = /^(?:#{2,5}\s+|\s*[-*+]\s+|\s*\d+[.)]\s+)(?:\*\*)?((?:UC|AC|FR|NFR|SC|R)-?\d+)(?:\*\*)?(?![\w-])[:.)\s-]*(.*)$/i;
 const words = s => (s.match(/[\p{L}\p{N}][\p{L}\p{N}'’-]*/gu) || []).length;
 
 /** The file in parts: title, the six sections (line, words, written or not), other headings, the example block. */

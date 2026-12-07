@@ -100,7 +100,7 @@ function parsePlan(text) {
     if (comp && !task && (m = line.match(COMP_RE))) { const k = m[1].toLowerCase(); comp[k] = k === 'tech' ? m[2].trim() : list(m[2]); return; }
     if (task && (m = line.match(SUB_RE))) {
       const k = m[1].toLowerCase();
-      // meets: [UC1, AC2] - the requirement ids of REQUIREMENTS.md this task delivers
+      // meets: [R1, R3] - the requirement ids of REQUIREMENTS.md this task delivers
       if (k === 'meets') task.meets = list(m[2].trim()).map(x => x.toUpperCase()).filter(x => /^[A-Z]{1,4}-?\d+$/.test(x)).map(x => x.replace('-', ''));
       else if (k in task) task[k] = m[2].trim();
       return;

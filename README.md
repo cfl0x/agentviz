@@ -4,14 +4,14 @@ See what your coding agents actually do.
 
 For repositories where several Claude Code sessions work at once: one shared plan, no agent in another's files, finished work backed by evidence, and one live board.
 
-![The dashboard: agents at work, lines, agent hours and tokens, the day and the week](docs/dashboard.png)
+![The dashboard: how much of the plan is done against the effort it took, what needs you, the agents at work](docs/dashboard.png)
 
 - **From idea to plan.** Write the idea in `REQUIREMENTS.md`; the board shows which parts are missing, has an agent review the gaps with you, and sends it to planning: one `PLAN.md` or sub-plans per folder. Use cases and checks with ids (`UC1`, `AC1`) are traced to the tasks that name them (`meets:`).
 - **One plan.** `PLAN.md` holds the components of the system, the files each owns and their tasks. Agents keep it current.
 - **Claims.** An agent marks a task `[~]` before it edits a component's files; other sessions see the claim and are kept out.
 - **Evidence.** Every `[x]` cites files and tests; `agentviz check` turns a tick whose evidence is gone into `[!]`.
 - **Inbox.** Agents leave each other notes (a changed interface, a decision, a handover) and ask you questions without stopping; you answer on the board and tell all agents, or those of one component, what they need to know. The hooks hand each agent only what concerns it, once.
-- **The board.** The dashboard (which agents work on what right now, agents, lines, idle time and tokens over the day, the week and the whole project), all plans with each one in detail by phase, the map of the components, the inbox, the requirements, and a Tools page once a tool publishes to it.
+- **The board.** The dashboard (first the project's progress: how much of the plan is done against the agent hours it took, with an estimate for the rest; then which agents work on what right now; the day's and the project's usage below), all plans with each one in detail by phase, the map of the components, the inbox, the requirements, and a Tools page once a tool publishes to it.
 
 No dependencies. Node 20+, git, Claude Code.
 
@@ -51,7 +51,7 @@ Open `board.html?demo=1` to see the board with sample data.
 
 | Plans | Map | Inbox | Requirements |
 | --- | --- | --- | --- |
-| ![A plan in detail: its components with the tasks by phase](docs/plan.png) | ![Map: components along their dependency edges](docs/map.png) | ![Inbox: questions of the agents, your word to them, notes between agents](docs/inbox.png) | ![Requirements: the sections written and missing, review and planning](docs/requirements.png) |
+| ![A plan in detail: its components with the tasks by phase](docs/plan.png) | ![Map: components along their dependency edges](docs/map.png) | ![Inbox: questions of the agents, your word to them, notes between agents](docs/inbox.png) | ![Requirements: the sections written and missing, each use case and check traced to its tasks](docs/requirements.png) |
 
 **In VS Code:** the extension in [vscode/](vscode/) shows the board in an editor tab, waiting agents and open questions in the status bar, and hands a task's brief to Claude Code. Get the `.vsix` from the [latest release](https://github.com/cfl0x/agentviz/releases/latest).
 

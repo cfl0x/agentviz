@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.6.0: Progress first
+
+- The dashboard opens with the project's progress: the share of the plan done, the tasks by stage, the effort so far (agent hours), per finished task, an estimate for the open tasks at that rate, and the requirements done. Below it the share done and the agent hours by day, and each plan's bar when there are several.
+- The day's figures and the usage to date (lines, tokens, agent hours) follow further down.
+- The board shows the AgentViz version at the bottom left, and the plugin that bundles it.
+
 ## 1.5.2: Requirements you can trace
 
 - REQUIREMENTS.md gives use cases and checks ids: `### UC1 Title (P1)`, `- **AC1** (UC1) Given ..., when ..., then ...`. `[OPEN: ...]` marks what is undecided. The template shows how.

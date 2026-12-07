@@ -74,3 +74,17 @@ test('AGENTVIZ_INBOX=off: no inbox hint and no delivery', () => {
   const on = hook(dir, { hook_event_name: 'UserPromptSubmit', session_id: 'aaaa1111' });
   assert.match(on.context, /Prices in cents/);
 });
+
+test('the board carries its own version, and the plugin that bundles it', () => {
+  const board = require('../board');
+  const s = board.build(lib.locate(repo()));
+  assert.equal(s.tool.version, require('../package.json').version);
+  assert.equal(s.tool.bundle, null, 'not bundled here: no ../.claude-plugin/plugin.json');
+  // bundled: a copy next to .claude-plugin/plugin.json names the plugin
+  const plug = fs.mkdtempSync(path.join(os.tmpdir(), 'agentviz-bundle-'));
+  fs.mkdirSync(path.join(plug, '.claude-plugin'));
+  fs.writeFileSync(path.join(plug, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'devkit', version: '9.9.9' }));
+  fs.cpSync(path.join(__dirname, '..'), path.join(plug, 'agentviz'), { recursive: true, filter: f => !/[\/](\.git|node_modules|test|docs|vscode)([\/]|$)/.test(f.slice(path.join(__dirname, '..').length)) });
+  const out = spawnSync(process.execPath, ['-e', `const b=require(${JSON.stringify(path.join(plug, 'agentviz', 'board.js'))});const lib=require(${JSON.stringify(path.join(plug, 'agentviz', 'lib.js'))});console.log(JSON.stringify(b.build(lib.locate(${JSON.stringify(repo())})).tool))`], { encoding: 'utf8' });
+  assert.deepEqual(JSON.parse(out.stdout).bundle, { name: 'devkit', version: '9.9.9' }, out.stderr);
+});

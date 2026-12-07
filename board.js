@@ -35,6 +35,14 @@ const ext = require('./ext');
 const inbox = require('./inbox');
 const crypto = require('crypto');
 
+/** This copy's version, and the plugin that bundles it (a Claude Code plugin with agentviz/ next to .claude-plugin/). */
+const TOOL = (() => {
+  const read = f => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
+  const own = read(path.join(__dirname, 'package.json'));
+  const plugin = read(path.join(__dirname, '..', '.claude-plugin', 'plugin.json'));
+  return { version: own?.version || null, bundle: plugin?.name ? { name: plugin.name, version: plugin.version || null } : null };
+})();
+
 const args = process.argv.slice(2);
 const flag = n => args.includes(n);
 const opt = (n, d) => { const i = args.indexOf(n); return i >= 0 && args[i + 1] ? args[i + 1] : d; };
@@ -314,6 +322,7 @@ function build(loc, { runTests = false, now = Date.now(), gitCache = {}, tickCac
   return {
     at: now, repo: path.basename(root), root, planPath: path.join(root, 'PLAN.md'), leaseMs: lib.LEASE_MS, testsRun: runTests,
     branch: tickCache.repoInfo.branch, version: tickCache.repoInfo.version, owner: tickCache.repoInfo.owner,
+    tool: TOOL,   // agentviz's own version (and its plugin's), for the footer
     actions: process.env.AGENTVIZ_ACTIONS !== 'off',
     web: tickCache.web, editor: /^(none|off|)$/i.test(editor) ? null : editor.replace(/[^a-z0-9+.-]/gi, ''),
     summary, capacity: capacity(components, tasks, live),

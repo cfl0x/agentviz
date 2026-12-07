@@ -1,8 +1,11 @@
 # Changelog
 
-## 1.3.5: Statistics that stay
+## 1.4.0: Statistics that stay, tools on the board
 
 - Statistics persist per project: lines, tokens, agent and idle hours, tasks finished and commits are kept per day in the repository's state folder (`stats.json`), so they survive Claude Code cleaning up its transcripts. The dashboard gets a "Project to date" card with totals and a history (30 days, 12 weeks, all).
+- Other tools can add a panel: `agentviz publish <name>` (JSON on stdin or from a file) shows tiles and lists on a new Tools page, which appears once a tool has published. `--remove` drops a panel.
+- DESIGN.md files next to the plans are linked on the Plans page, per plan and in the overview.
+- VS Code: opening a file from the board also marks it in the Explorer.
 
 ## 1.3.4: Consolidated views for better oversight
 

@@ -31,6 +31,7 @@ const activity = require('./activity');
 const kpi = require('./kpi');
 const actions = require('./actions');
 const requirements = require('./requirements');
+const ext = require('./ext');
 const crypto = require('crypto');
 
 const args = process.argv.slice(2);
@@ -305,6 +306,7 @@ function build(loc, { runTests = false, now = Date.now(), gitCache = {}, tickCac
     for (const k of STAGES) counts[k] = ts.filter(t => t.stage === k).length;
     return { path: p.path, dir: p.dir, title: p.title, parent: p.parent, depth: p.depth, missing: p.missing, components: components.filter(c => c.plan === p.path).length, counts };
   });
+  if (!tickCache.designs || now - tickCache.designs.at > 30e3) tickCache.designs = { at: now, list: ext.designDocs(root) };
   if (!('web' in tickCache)) tickCache.web = webOf(root);
   const editor = (process.env.AGENTVIZ_EDITOR || 'vscode').trim();
 
@@ -317,6 +319,8 @@ function build(loc, { runTests = false, now = Date.now(), gitCache = {}, tickCac
     components, tasks, sessions, changes, conflicts, locks: lib.locksOf(stateDir).filter(l => l.expiresAt > now),
     plans, duplicates: plan.duplicates, decisions: plan.decisions,
     requirements: requirements.read(root),
+    // panels other tools published, and the DESIGN.md files next to the plans
+    ext: ext.read(stateDir), designs: tickCache.designs.list,
     // tokens, cost, output and the day's timeline; who needs their person
     kpi: kpi.figures({ root, stateDir, sessions, events, tasks, now, cache: tickCache.kpi = tickCache.kpi || {} }),
     attention: kpi.attention(sessions, now),

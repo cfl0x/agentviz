@@ -10,7 +10,7 @@ For repositories where several Claude Code sessions work at once: one shared pla
 - **One plan.** `PLAN.md` holds the components of the system, the files each owns and their tasks. Agents keep it current.
 - **Claims.** An agent marks a task `[~]` before it edits a component's files; other sessions see the claim and are kept out.
 - **Evidence.** Every `[x]` cites files and tests; `agentviz check` turns a tick whose evidence is gone into `[!]`.
-- **The board.** Four pages: the dashboard (which agents work on what right now, agents, lines, idle time and tokens over the day and the week), all plans with each one in detail by phase, the map of the components, and the requirements.
+- **The board.** Four pages (and a Tools page once a tool publishes to it): the dashboard (which agents work on what right now, agents, lines, idle time and tokens over the day and the week), all plans with each one in detail by phase, the map of the components, and the requirements.
 
 No dependencies. Node 20+, git, Claude Code.
 
@@ -37,6 +37,7 @@ Not on npm (the name is taken there): install from GitHub.
 agentviz board     # http://localhost:5340, or the next free port; --open, --port n
 agentviz check     # verifies every [x]; --write marks failed ones [!], --tests runs cited tests
 agentviz advise    # should this plan run several agents, and how many?
+agentviz publish <name> [file]   # a tool's panel on the board's Tools page (JSON on stdin)
 ```
 
 With the copy in `.agentviz/`, call `node .agentviz/cli.js …` instead. `check` exits 1 when evidence fails, so it fits CI.
@@ -63,6 +64,8 @@ needs: [security]
 ```
 
 `## Title {#id}` is a component, `files:` what it owns, `needs:` what it builds on. Tasks: `[ ]` open, `[~]` in progress, `[x]` done with evidence, `[!]` stuck. Large repositories can list sub-plans under `## plans`. The full convention is what `init` writes into `CLAUDE.md` (see [cli.js](cli.js)).
+
+**Other tools** show their results on the board with `agentviz publish`: tiles (`label`, `value`, `detail`, `tone`) and lists of items (`title`, `status`, `file`, `line`, `url`) as JSON. DESIGN.md files next to the plans are linked on the Plans page. Statistics are kept per project in `.git/agentviz/stats.json`.
 
 Everything stays on your machine: hook events go to `.git/agentviz/`, the board reads them with git and the plan.
 

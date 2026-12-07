@@ -296,6 +296,20 @@ function init() {
   console.log(`\nNext: ask your agent to backfill PLAN.md from the code (every [x] must cite its evidence), then \`${board}\`.`);
 }
 
+/** agentviz publish <name> [file|-]: shows a tool's panel on the board's Tools page (JSON from a file or stdin); --remove drops it. */
+function publish() {
+  const ext = require('./ext'), lib = require('./lib');
+  const args = process.argv.slice(2).filter(a => a !== '--remove');
+  const name = args[0], src = args[1];
+  const loc = lib.locate(process.cwd());
+  if (!loc) { console.error('agentviz publish: not inside a git repository'); process.exit(1); }
+  if (process.argv.includes('--remove')) { console.log(ext.remove(loc.stateDir, name) ? 'removed' : 'no such panel'); return; }
+  let text;
+  try { text = fs.readFileSync(src && src !== '-' ? src : 0, 'utf8'); } catch (e) { console.error('agentviz publish: cannot read the panel: ' + e.message); process.exit(1); }
+  try { const p = ext.publish(loc.stateDir, name, JSON.parse(text)); console.log(`published "${p.name}": ${p.tiles.length} tiles, ${p.lists.length} lists`); }
+  catch (e) { console.error('agentviz publish: ' + e.message); process.exit(1); }
+}
+
 switch (cmd) {
   case 'setup': setup(); break;
   case 'update': update(); break;
@@ -304,6 +318,7 @@ switch (cmd) {
   case 'board': require('./board').start(); break;
   case 'check': require('./check').main(); break;
   case 'advise': require('./advise').main(); break;
+  case 'publish': publish(); break;
   case 'hook': require('./hook'); break;
   case '--version': case '-v': console.log(require('./package.json').version); break;
   default:

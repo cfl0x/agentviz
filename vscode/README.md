@@ -9,7 +9,7 @@ The [AgentViz](https://github.com/cfl0x/agentviz) board inside VS Code, for team
 - **Status bar.** "3 working, 1 waits for you", refreshed every 5 seconds; the tooltip names the repository, the share of the plan done and the agents that wait. A click opens the board.
 - **Waiting agents.** When an agent starts waiting for you (it asks a question, a tool call needs your approval, or its turn is over), a notification says so once, with *Open Board*.
 - **Into Claude Code.** *Resume* on the board opens that session in the Claude Code panel. The task and requirements buttons open a new Claude Code tab with the brief filled in, for you to read and send. Without the Claude Code extension the brief or the resume command goes to the clipboard.
-- **Into the editor.** Evidence, plan and requirements links open the file at the line.
+- **Into the editor.** Evidence, plan, design and requirements links open the file at the line and mark it in the Explorer.
 - **AgentViz: Restart Board Server** and **AgentViz: Show Output** (the board server's log).
 
 ## Install

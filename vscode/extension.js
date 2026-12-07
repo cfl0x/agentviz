@@ -325,6 +325,8 @@ async function openFile(b, msg) {
   const line = Math.min(Math.max(1, parseInt(msg.line, 10) || 1), Math.max(1, doc.lineCount)) - 1;
   const pos = new vscode.Position(line, 0);
   await vscode.window.showTextDocument(doc, { selection: new vscode.Range(pos, pos), viewColumn: vscode.ViewColumn.Beside, preview: false });
+  // mark the file in the Explorer, so it shows where it sits in the project
+  try { await vscode.commands.executeCommand('revealInExplorer', uri); } catch { /* the Explorer is not available */ }
 }
 
 /** Opens a session in the Claude Code panel (vscode://anthropic.claude-code/open?session=<id>), never a terminal. */

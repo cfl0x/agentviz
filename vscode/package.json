@@ -2,7 +2,7 @@
   "name": "agentviz-vscode",
   "displayName": "AgentViz",
   "description": "The AgentViz board of your coding agents inside VS Code: who works, who waits for you, and how far the plan has come. Open files and hand task briefs to Claude Code from the board.",
-  "version": "1.3.5",
+  "version": "1.4.0",
   "publisher": "cfl0x",
   "license": "MIT",
   "repository": {

@@ -32,6 +32,8 @@ node .agentviz/cli.js uninstall   # removes everything but PLAN.md; --dry-run li
 
 Not on npm (the name is taken there): install from GitHub.
 
+**Bundled in a Claude Code plugin:** register `node <plugin>/agentviz/cli.js hook --plugin` for the hook events in the plugin's `hooks.json`. It then acts in every repository with a `PLAN.md`, stays out of one that has its own agentviz hooks, and gives the agent the convention when `CLAUDE.md` lacks it. The VS Code extension finds such a copy too. `AGENTVIZ_INBOX=off` switches the inbox off.
+
 ## Use
 
 ```bash

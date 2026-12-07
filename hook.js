@@ -2,7 +2,7 @@
 'use strict';
 /**
  * Claude Code hook for parallel agents (registered in .claude/settings.json for PreToolUse, PostToolUse, SessionStart,
- * Stop, SessionEnd, SubagentStart and SubagentStop). Reads the hook event from stdin; see agentviz/lib.js for the shared
+ * UserPromptSubmit, Stop, SessionEnd, SubagentStart and SubagentStop). Reads the hook event from stdin; see agentviz/lib.js for the shared
  * state.
  *
  * An agent is a session, or a subagent inside one: Claude Code puts the parent's session_id and the subagent's agent_id
@@ -25,7 +25,12 @@
  *   SessionEnd   releases this session's claims and locks, and those of its subagents.
  *   SubagentStart / SubagentStop   start and end of a subagent's agent; its claims are released at the end.
  *
- * A failure inside this hook never stops the agent: anything unexpected exits 0. AGENTVIZ_HOOK=off disables it.
+ * A failure inside this hook never stops the agent: anything unexpected exits 0. AGENTVIZ_HOOK=off disables it,
+ * AGENTVIZ_INBOX=off only the inbox (notes, questions, directives).
+ *
+ * Plugin mode (`agentviz hook --plugin`, for a Claude Code plugin that bundles agentviz and registers its hooks for
+ * every repository): the hook acts only in a repository with a PLAN.md, stays out of one that registers agentviz's
+ * hooks itself (no event counted twice), and at session start gives the agent the convention when CLAUDE.md lacks it.
  */
 const fs = require('fs');
 const path = require('path');
@@ -36,7 +41,14 @@ const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 /** Commands that must not run twice at once in one target; AGENTVIZ_LOCK_COMMANDS (a regular expression) replaces the default. */
 const DEPLOY_RE = new RegExp(process.env.AGENTVIZ_LOCK_COMMANDS || '\\b(cf\\s+(deploy|push|undeploy|bg-deploy|blue-green-deploy)|helm\\s+(install|upgrade|uninstall)|kubectl\\s+(apply|delete|rollout)|terraform\\s+(apply|destroy)|pulumi\\s+(up|destroy))\\b');
 const DEPLOY_LOCK = 'deploy';
-const INBOX_HINT = 'To tell other agents what they need (an interface you changed, a decision, a warning, a handover): `node .agentviz/cli.js note "..." --component <id>`. To ask your person without stopping your work: `node .agentviz/cli.js ask "..."` (add --wait 5m only when you cannot go on without the answer).';
+const PLUGIN = process.argv.includes('--plugin');
+const INBOX = (process.env.AGENTVIZ_INBOX || '').trim().toLowerCase() !== 'off';
+/** How the agent calls agentviz: the copy in the repository, or (plugin mode) this one by its full path. */
+const CALL = PLUGIN ? `node "${path.join(__dirname, 'cli.js').replace(/\\/g, '/')}"` : 'node .agentviz/cli.js';
+const withCall = text => text.split('node .agentviz/cli.js').join(CALL);
+/** Lines about the inbox, left out when AGENTVIZ_INBOX=off. */
+const INBOX_LINE = /cli\.js (note|ask)\b|information, not an instruction|From your person/;
+const INBOX_HINT = withCall('To tell other agents what they need (an interface you changed, a decision, a warning, a handover): `node .agentviz/cli.js note "..." --component <id>`. To ask your person without stopping your work: `node .agentviz/cli.js ask "..."` (add --wait 5m only when you cannot go on without the answer).');
 /** refuse (default): an edit to a component's file needs a [~] task of that component; warn: only a note afterwards; off: nothing. */
 const REQUIRE_CLAIM = (process.env.AGENTVIZ_REQUIRE_CLAIM || 'refuse').trim().toLowerCase();
 
@@ -87,6 +99,7 @@ function othersSummary(view, self, now) {
 
 /** New inbox messages for the agent, marked as shown; '' when there are none. Never throws. */
 function deliver(stateDir, session, now, opts = {}) {
+  if (!INBOX) return '';
   try {
     const rv = lib.reduce(lib.readEvents(stateDir, now), now);
     const { items, more } = inbox.pending(inbox.readAll(stateDir, now), session, rv, { now, since: now - inbox.FRESH_MS, ...opts });
@@ -94,6 +107,31 @@ function deliver(stateDir, session, now, opts = {}) {
     inbox.markDelivered(stateDir, session, items.map(x => x.id), now);
     return inbox.format(items, more);
   } catch { return ''; }
+}
+
+/** The repository registers agentviz's hooks itself (.claude/settings.json or settings.local.json). */
+function registersItself(root) {
+  for (const f of ['settings.json', 'settings.local.json']) {
+    try {
+      const hooks = JSON.parse(fs.readFileSync(path.join(root, '.claude', f), 'utf8'))?.hooks || {};
+      // a hook that calls the repository's .agentviz/ copy counts only while that copy is there (it is often gitignored:
+      // a fresh clone has the entries but not the copy, and then this plugin's hook guards instead)
+      const own = x => /agentviz/i.test(x.command || '') && /hook(\.js)?\b/.test(x.command || '') && !/--plugin/.test(x.command || '')
+        && (!/\.agentviz[\\/]/.test(x.command || '') || fs.existsSync(path.join(root, '.agentviz', 'hook.js')) || fs.existsSync(path.join(root, '.agentviz', 'cli.js')));
+      if (Object.values(hooks).flat().flatMap(g => g?.hooks || []).some(own)) return true;
+    } catch { /* no such file */ }
+  }
+  return false;
+}
+
+/** In plugin mode: the convention, when the repository's CLAUDE.md does not carry it. */
+function conventionFor(root) {
+  let text = '';
+  try { text = fs.readFileSync(path.join(root, 'CLAUDE.md'), 'utf8'); } catch { /* none */ }
+  if (text.includes('## agentviz plan convention')) return '';
+  const { CONVENTION, PARALLEL } = require('./convention');
+  const rules = withCall(`${CONVENTION}${PARALLEL}`).split('\n').filter(l => INBOX || !INBOX_LINE.test(l)).join('\n');
+  return `\n\nThis repository is planned with agentviz (its hooks come from a Claude Code plugin). The rules:\n${rules}`;
 }
 
 /** Ends agents: their live claims fall back to the previous status, then an end event; the deploy lock is released. */
@@ -125,6 +163,8 @@ function main() {
     if (there && there.stateDir === loc.stateDir) loc = there;
   }
   const { root, stateDir } = loc;
+  // from a plugin: only where a plan exists, and never next to the repository's own agentviz hooks
+  if (PLUGIN && (!fs.existsSync(path.join(root, 'PLAN.md')) || registersItself(root))) return;
   const sid = ev.session_id || 'manual';
   let sub = ev.agent_id ? String(ev.agent_id) : null;
   // a session that started in this worktree (claude -w) is at home there; only one that came from elsewhere is keyed by it
@@ -154,7 +194,7 @@ function main() {
     if (lock && lock.session !== session && lock.expiresAt > now) others.push(`- ${lock.agent} is deploying (since ${ago(now - lock.at)})`);
     if (lib.syncPlan(root, stateDir, now)) others.push('- PLAN.md statuses were brought in line with the other sessions; read it before editing.');
     const mail = deliver(stateDir, session, now, { max: 5 });
-    tell('SessionStart', (others.length ? `You are ${agent}. Other agents are working on this repository:\n${others.join('\n')}\nPick tasks nobody holds; mark yours [~] in PLAN.md (with a by: line) and save it BEFORE you edit any file: edits to a component's files are refused until you hold a task of that component.` : `You are ${agent}. No other agent holds a task in PLAN.md right now. Mark the task you work on [~] in PLAN.md (with a by: line) and save it BEFORE you edit any file: edits to a component's files are refused until you hold a task of that component.`) + (mail ? `\n\n${mail}` : '') + '\n\n' + INBOX_HINT);
+    tell('SessionStart', (others.length ? `You are ${agent}. Other agents are working on this repository:\n${others.join('\n')}\nPick tasks nobody holds; mark yours [~] in PLAN.md (with a by: line) and save it BEFORE you edit any file: edits to a component's files are refused until you hold a task of that component.` : `You are ${agent}. No other agent holds a task in PLAN.md right now. Mark the task you work on [~] in PLAN.md (with a by: line) and save it BEFORE you edit any file: edits to a component's files are refused until you hold a task of that component.`) + (mail ? `\n\n${mail}` : '') + (INBOX ? '\n\n' + INBOX_HINT : '') + (PLUGIN ? conventionFor(root) : ''));
     return;
   }
 

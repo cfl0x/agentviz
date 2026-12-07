@@ -42,10 +42,29 @@ function onPath(name) {
   return null;
 }
 
-/** How to run agentviz in this folder: the vendored copy in .agentviz/ first, else `agentviz` on PATH. */
+/** The newest agentviz a Claude Code plugin bundles (~/.claude/plugins/cache/<marketplace>/<plugin>/<version>/agentviz). */
+function pluginCli() {
+  const cache = path.join(require('os').homedir(), '.claude', 'plugins', 'cache');
+  const found = [];
+  const list = d => { try { return fs.readdirSync(d); } catch { return []; } };
+  for (const m of list(cache)) for (const p of list(path.join(cache, m))) for (const v of list(path.join(cache, m, p))) {
+    const cli = path.join(cache, m, p, v, 'agentviz', 'cli.js');
+    if (!fs.existsSync(cli)) continue;
+    let version = '0.0.0';
+    try { version = JSON.parse(fs.readFileSync(path.join(path.dirname(cli), 'package.json'), 'utf8')).version || version; } catch { /* unknown */ }
+    found.push({ cli, version });
+  }
+  const num = v => v.split('.').map(n => parseInt(n, 10) || 0);
+  found.sort((a, b) => { const x = num(a.version), y = num(b.version); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return y[i] - x[i]; return 0; });
+  return found[0] ? found[0].cli : null;
+}
+
+/** How to run agentviz in this folder: the vendored copy in .agentviz/ first, then a copy bundled in a Claude Code plugin, else `agentviz` on PATH. */
 function findCli(dir) {
   const vendored = path.join(dir, '.agentviz', 'cli.js');
   if (fs.existsSync(vendored)) return { cmd: 'node', args: [vendored], shell: false, label: vendored };
+  const bundled = pluginCli();
+  if (bundled) return { cmd: 'node', args: [bundled], shell: false, label: bundled };
   const bin = onPath('agentviz');
   if (bin) return { cmd: 'agentviz', args: [], shell: process.platform === 'win32', label: bin };
   return null;

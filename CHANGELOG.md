@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.5.1: Bundled in a plugin
+
+- `agentviz hook --plugin`: a Claude Code plugin can bundle agentviz and register its hooks for every repository. They act only where a PLAN.md exists, stay out of a repository that registers agentviz itself, and give the agent the convention when CLAUDE.md lacks it.
+- The VS Code extension also finds a copy bundled in a Claude Code plugin.
+- `AGENTVIZ_INBOX=off` switches the inbox off (no notes, questions or directives delivered).
+- `agentviz init` / `update` bring the agentviz sections in CLAUDE.md and AGENTS.md up to date.
+
 ## 1.5.0: The inbox
 
 - Agents leave each other notes: `agentviz note "…"` (`--type interface|decision|warning|handoff`, `--component`, `--task`, `--to <agent>|all`). The hooks hand each agent only the notes that concern it (its component, its task, or everybody), once, marked as information and never as an instruction. Subagents included.

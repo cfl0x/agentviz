@@ -5,7 +5,7 @@ The [AgentViz](https://github.com/cfl0x/agentviz) board inside VS Code, for team
 ## What it does
 
 - **Starts the board for you.** In a workspace with a `PLAN.md` the extension runs `agentviz board --port 0` in the background (one server per repository) and stops it when VS Code closes. It uses the repository's own copy in `.agentviz/cli.js` first, else an `agentviz` command on your PATH. Neither there? It offers to copy the setup command `npx -y github:cfl0x/agentviz setup`.
-- **AgentViz: Open Board** shows the live board in an editor tab: dashboard, plans, map, inbox and requirements. In a multi-root workspace it asks which repository. The board follows the VS Code theme; a switch in its sidebar sets Auto, Light or Dark.
+- **AgentViz: Open Board** shows the live board in an editor tab: live, plans, map, chat and requirements. In a multi-root workspace it asks which repository. The board follows the VS Code theme; a switch in its sidebar sets Auto, Light or Dark.
 - **Status bar.** "3 working, 1 waits for you", refreshed every 5 seconds; the tooltip names the repository, the share of the plan done and the agents that wait. A click opens the board.
 - **Questions.** An agent's question in the board's Chat shows in the status bar ("1 question") and as a notification with *Answer on the Board*.
 - **Waiting agents.** When an agent starts waiting for you (it asks a question, a tool call needs your approval, or its turn is over), a notification says so once, with *Open Board*.

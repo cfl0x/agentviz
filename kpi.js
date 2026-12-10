@@ -250,8 +250,14 @@ function figures({ root, sessions, events, tasks, now = Date.now(), days = 400, 
     const hold = mine.length ? mine : fromParent;
     const a0 = byAgent[s.id] = { agent: s.agent, name: s.name, parent: s.parent || null, subagentType: s.subagentType || null, description: s.description || null, ...zero(), days: {}, costDays: {}, models: {}, added: 0, removed: 0, lineDays: {}, busy: 0, wait: 0, busyDays: {}, waitDays: {} };
     // output: lines the agent wrote, for itself, the day, the tasks it held and their plans
+    // today's lines per file (repository-relative), for the files drawn around the agent on the Live page
+    const files = {};
     for (const e of edits) {
       const d = day(e.at);
+      if (d === today && e.file) {
+        const rel = path.relative(root, String(e.file)).split(path.sep).join('/');
+        if (rel && !rel.startsWith('..')) { const f = files[rel] = files[rel] || { added: 0, removed: 0, at: 0 }; f.added += e.added; f.removed += e.removed; f.at = Math.max(f.at, e.at); }
+      }
       a0.added += e.added; a0.removed += e.removed; a0.lineDays[d] = (a0.lineDays[d] || 0) + e.added;
       const ld = lineDays[d] = lineDays[d] || { added: 0, removed: 0 }; ld.added += e.added; ld.removed += e.removed;
       const on = hold.filter(h => e.at >= h.from && e.at <= h.to).map(h => h.task);
@@ -262,6 +268,7 @@ function figures({ root, sessions, events, tasks, now = Date.now(), days = 400, 
       }
       if (e.at >= t0) { const b = recent[Math.min(RECENT_BINS - 1, Math.floor((e.at - t0) / RECENT_STEP))]; b.added += e.added; b.removed += e.removed; }
     }
+    a0.files = Object.fromEntries(Object.entries(files).sort((x, y) => y[1].at - x[1].at).slice(0, 40));
     // time: busy and waiting per day, the last hours in bins, today's lanes
     for (const [a, b] of busy) { a0.busy += b - a; perDay(a, b, a0.busyDays); perDay(a, b, busyDays); }
     for (const [a, b] of waits) { a0.wait += b - a; perDay(a, b, a0.waitDays); perDay(a, b, waitDays); }

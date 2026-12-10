@@ -75,3 +75,17 @@ test('lines written come from the edits that did not fail; busy runs from a prom
   assert.equal(fig.days[fig.days.length - 1].agents, 1, 'one agent worked today');
   assert.ok(fig.hours.reduce((n, h) => n + h.agents, 0) >= 1, 'the hours it was active count it');
 });
+
+test("today's lines per file, repository-relative, for the files drawn around an agent", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agentviz-kpi-')), f = path.join(dir, 't.jsonl');
+  const t = Date.now() - 2 * 60e3;
+  fs.writeFileSync(f,
+    prompt(t, 'build it') +
+    tool(t + 1, 'e1', 'Write', { file_path: path.join(dir, 'src', 'a.js'), content: 'a\nb\nc\n' }) + result(t + 2, 'e1') +
+    tool(t + 3, 'e2', 'Edit', { file_path: path.join(dir, 'src', 'a.js'), old_string: 'a', new_string: 'a\nx' }) + result(t + 4, 'e2') +
+    tool(t + 5, 'e3', 'Write', { file_path: path.join(os.tmpdir(), 'elsewhere.js'), content: 'z\n' }) + result(t + 6, 'e3'));
+  const fig = kpi.figures({ root: dir, events: [], tasks: [], now: t + 60e3, sessions: [{ id: 'L', agent: 'claude#L', file: f, state: 'active', works: [] }] });
+  assert.deepEqual(Object.keys(fig.byAgent.L.files), ['src/a.js'], 'a file outside the repository is left out');
+  assert.equal(fig.byAgent.L.files['src/a.js'].added, 5);
+  assert.equal(fig.byAgent.L.files['src/a.js'].removed, 1);
+});

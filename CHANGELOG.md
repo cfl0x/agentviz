@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.8.0: A radial Live page, a new look
+
+- **Live** shows the agents as a radial map on a dot grid. The lead sits in the middle with the plan's share done as a ring, its subagents around it (with several leads, the project in the middle) and the files each agent wrote in the last half hour around it. A file's size follows the square root of the lines written today. More than 4 files fold into a "+N files" pill; click it to unfold. Conflicts between agents show as dashed chords. Drag to pan, scroll or use the buttons to zoom, hover for details.
+- Each agent circle has a ring with its component's share done. A click on a circle opens its task in the plan, else its component, else the plans.
+- An inspector beside the map shows the selected agent: what it does, its tasks, its effort, tokens and lines, and its files with their lines. Without a selection, it lists all agents.
+- Five figures on top of Live: total effort with today's hours, tasks done of all, an estimate for the rest at the pace so far, tokens spent in total and today, lines of code in total and today.
+- The **Dashboard** page is gone: its figures moved to Live. Links to it open Live.
+- With many plans, the plans with agents at work come first and nothing runs off the side (the cause of "no activity on Live" in large repositories).
+- The **Chat** looks like a messenger: each agent in its own colour on the left, grouped by sender, your messages in violet on the right, the time between longer pauses.
+- A new look in the manner of Untitled UI: white cards with a 1px border on a light grey canvas, one brand violet, soft status pills (emerald active, violet subagent, amber idle, rose for what needs you), and a matching dark mode.
+- Narrow windows (half a screen, a VS Code side column): the pages scroll in a row under the name, the figures wrap in full rows, the map fills its box and keeps its words readable, and an "Agents" button opens the inspector.
+
 ## 1.7.2: Subagents keep their claims, Chat
 
 - Parallel subagents of one session each keep their own claims. An agent's hook records only the plan lines that agent's own tool call wrote. A sibling's fresh `[~]` or `[x]` is no longer taken over within the second before the sibling's hook runs. A `[~]` whose by: line names another agent stays that agent's claim.

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.7.1: Portable hooks, a board that starts at once
+
+- The hooks in `.claude/settings.json` always call the repository's copy through `$CLAUDE_PROJECT_DIR/.agentviz/hook.js`, never a path of one machine. `init` or `update` run from another copy (a plugin, a global install, the npx cache) copied agentviz there or replaced the repository's copy; before, they pointed the shared hooks at their own folder. From a plugin without a copy in the repository `init` adds no hooks: the plugin registers them.
+- `update` always updates the repository's own copy, whichever agentviz runs it.
+- The board answers at once and sends the figures right after: in a large repository it took longer than the 30 s the VS Code extension waits. The git figures read one line per commit and the last commit of each component is looked up once per HEAD, not on every refresh.
+
 ## 1.7.0: Live
 
 - A new first page, **Live**: the project as an org chart that grows with the plan. The project on top, its plans (or, in one plan, its top folders) below, each component with its share done.

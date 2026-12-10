@@ -302,6 +302,62 @@ test('init moves hooks an earlier install left at another copy of agentviz', () 
   assert.equal(JSON.parse(text).hooks.PreToolUse.length, 1, 'no second agentviz entry');
 });
 
+const portable = 'node "$CLAUDE_PROJECT_DIR/.agentviz/hook.js"';
+const ourCommands = dir => { try { return Object.values(JSON.parse(fs.readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8')).hooks || {}).flat().flatMap(g => g.hooks.map(h => h.command)).filter(c => /agentviz/i.test(c)); } catch { return []; } };
+const machinePath = 'node "C:/Users/Jane Doe/AppData/Roaming/npm/node_modules/agentviz/hook.js"';
+
+test('init from a copy outside the repository writes only portable hooks: it copies agentviz into .agentviz/ first', () => {
+  const dir = scratchRepo();
+  fs.mkdirSync(path.join(dir, '.claude'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.claude', 'settings.json'), JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Edit', hooks: [{ type: 'command', command: machinePath }] }] } }));
+  const r = spawnSync(process.execPath, [path.join(__dirname, '..', 'cli.js'), 'init'], { cwd: dir, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(fs.existsSync(path.join(dir, '.agentviz', 'hook.js')), 'the copy the hooks call is there');
+  const cmds = ourCommands(dir);
+  assert.equal(cmds.length, 8);
+  assert.ok(cmds.every(c => c === portable), cmds.join('\n'));
+});
+
+/** A plugin folder that bundles agentviz, as asadev does: <plugin>/.claude-plugin/plugin.json and <plugin>/agentviz/. */
+function fakePlugin() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'agentviz-plugin-'));
+  fs.mkdirSync(path.join(root, '.claude-plugin'));
+  fs.writeFileSync(path.join(root, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'demo-plugin', version: '1.0.0' }));
+  const src = path.join(__dirname, '..'), dest = path.join(root, 'agentviz');
+  fs.mkdirSync(dest);
+  const pkg = require('../package.json');
+  for (const f of [...new Set([...pkg.files, 'package.json'])]) fs.copyFileSync(path.join(src, f), path.join(dest, f));
+  return path.join(dest, 'cli.js');
+}
+
+test("init from a plugin's copy adds no hooks of a machine path: the plugin registers them, the repository's own copy keeps them", () => {
+  const cli = fakePlugin();
+  // no copy in the repository: hooks that point at a machine path go, none are added
+  const a = scratchRepo();
+  fs.mkdirSync(path.join(a, '.claude'), { recursive: true });
+  fs.writeFileSync(path.join(a, '.claude', 'settings.json'), JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Edit', hooks: [{ type: 'command', command: machinePath }] }], Stop: [{ hooks: [{ type: 'command', command: 'echo unrelated' }] }] } }));
+  const r = spawnSync(process.execPath, [cli, 'init'], { cwd: a, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(ourCommands(a), []);
+  assert.match(fs.readFileSync(path.join(a, '.claude', 'settings.json'), 'utf8'), /echo unrelated/);
+  assert.ok(!fs.existsSync(path.join(a, '.agentviz')), 'no copy forced into the repository');
+  // the settings call .agentviz/ but the clone lacks the copy (gitignored): it gets the copy, the hooks stay portable
+  const b = scratchRepo();
+  fs.mkdirSync(path.join(b, '.claude'), { recursive: true });
+  fs.writeFileSync(path.join(b, '.claude', 'settings.json'), JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Edit', hooks: [{ type: 'command', command: portable }] }] } }));
+  assert.equal(spawnSync(process.execPath, [cli, 'init'], { cwd: b, encoding: 'utf8' }).status, 0);
+  assert.ok(fs.existsSync(path.join(b, '.agentviz', 'hook.js')));
+  assert.ok(ourCommands(b).every(c => c === portable) && ourCommands(b).length === 8);
+  // update from the plugin's copy replaces the repository's copy, never a global install
+  const u = spawnSync(process.execPath, [cli, 'update', '9.9.9', '--dry-run'], { cwd: b, encoding: 'utf8' });
+  assert.match(u.stdout, /> npx -y github:cfl0x\/agentviz#v9\.9\.9 setup --no-board/);
+  assert.doesNotMatch(u.stdout, /npm install -g/);
+  // setup from the plugin's copy vendors it: portable hooks
+  const c = scratchRepo();
+  assert.equal(spawnSync(process.execPath, [cli, 'setup', '--no-board'], { cwd: c, encoding: 'utf8' }).status, 0);
+  assert.ok(ourCommands(c).every(x => x === portable) && ourCommands(c).length === 8);
+});
+
 test("init registers its hooks next to another tool's hook that is also called hook.js", () => {
   const dir = scratchRepo();
   fs.mkdirSync(path.join(dir, '.claude'), { recursive: true });

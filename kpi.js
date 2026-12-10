@@ -192,7 +192,8 @@ function spansOf(ats, gap = 3 * 60e3) {
 /** Commits and lines changed per day over the last `days` days (one git call). */
 function gitDays(root, days, now) {
   const since = new Date(now - days * 86400e3).toISOString();
-  const r = spawnSync('git', ['log', `--since=${since}`, '--no-merges', '--format=%x1e%ct', '--numstat'], { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, windowsHide: true });
+  // --shortstat: one line per commit, not one per file (a large repository's --numstat over a year is huge and slow)
+  const r = spawnSync('git', ['log', `--since=${since}`, '--no-merges', '--format=%x1e%ct', '--shortstat'], { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, windowsHide: true });
   const out = {};
   if (r.status !== 0) return out;
   for (const chunk of r.stdout.split('\x1e').slice(1)) {
@@ -200,7 +201,7 @@ function gitDays(root, days, now) {
     const d = day(Number(head) * 1000);
     const o = out[d] = out[d] || { commits: 0, added: 0, removed: 0 };
     o.commits++;
-    for (const row of rows) { const [a, b] = row.split('\t'); if (/^\d+$/.test(a)) o.added += Number(a); if (/^\d+$/.test(b)) o.removed += Number(b); }
+    for (const row of rows) { const a = row.match(/(\d+) insertion/), b = row.match(/(\d+) deletion/); if (a) o.added += Number(a[1]); if (b) o.removed += Number(b[1]); }
   }
   return out;
 }
@@ -306,7 +307,7 @@ function figures({ root, sessions, events, tasks, now = Date.now(), days = 400, 
   }
   // the board's own ticks count too when no hook saw them (a tick made by hand, committed)
   for (const t of tasks) if (t.tick && t.tick.at >= since && !events.some(e => e.type === 'status' && e.task === t.id && e.status === 'done')) { const d = day(t.tick.at); done[d] = (done[d] || 0) + 1; }
-  if (!cache.git || now - cache.git.at > 60e3) cache.git = { at: now, days: gitDays(root, days, now) };
+  if (!cache.git || now - cache.git.at > 10 * 60e3) cache.git = { at: now, days: gitDays(root, days, now) };
   const dayList = Array.from({ length: days }, (_, i) => day(now - (days - 1 - i) * 86400e3));
   // agents that worked (or answered) on a day
   const agentsOn = d => Object.values(byAgent).filter(a => (a.busyDays?.[d] || 0) > 0 || (a.days?.[d] || 0) > 0).length;

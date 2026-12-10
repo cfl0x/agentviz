@@ -88,6 +88,7 @@ function tickCommits(root, cache, files = ['PLAN.md']) {
   const head = git(root, ['rev-parse', 'HEAD']).trim();
   if (!head) return {};
   const key = head + '|' + files.join('|');
+  cache.headSha = head;
   if (cache.head === key && cache.ticks) return cache.ticks;
   const out = git(root, ['log', '-n', '500', '--format=%x1e%h%x1f%ct%x1f%s', '-p', '--unified=0', '--no-color', '--', ...files]);
   const ticks = {};
@@ -99,7 +100,7 @@ function tickCommits(root, cache, files = ['PLAN.md']) {
     for (const m of chunk.slice(nl < 0 ? chunk.length : nl).matchAll(LINE)) (m[1] === '+' ? added : removed)[m[3]] = m[2].toLowerCase();
     for (const [id, ch] of Object.entries(added)) if (ch === 'x' && !ticks[id] && removed[id] !== 'x') ticks[id] = { hash, at: Number(ct) * 1000, subject };
   }
-  cache.head = key; cache.ticks = ticks;
+  cache.head = key; cache.ticks = ticks; cache.headSha = head;
   return ticks;
 }
 
@@ -186,7 +187,11 @@ function sessionName(transcriptPath, sessionId) {
 
 // ---------- state ----------
 
-function build(loc, { runTests = false, now = Date.now(), gitCache = {}, tickCache = {} } = {}) {
+/**
+ * The board's state. `light` leaves out what takes long in a large repository (the transcripts' figures, the last
+ * commit of each component): the server answers with it at once and sends the full state right after.
+ */
+function build(loc, { runTests = false, now = Date.now(), gitCache = {}, tickCache = {}, light = false } = {}) {
   const { root, stateDir } = loc;
   // PLAN.md and every sub-plan it lists under `## plans`
   const plan = lib.loadPlans(root);
@@ -198,6 +203,8 @@ function build(loc, { runTests = false, now = Date.now(), gitCache = {}, tickCac
   // tasks by component with evidence
   const evidence = check.checkEvidence(root, plan, { runTests });
   const ticks = tickCommits(root, tickCache, planFiles.size ? [...planFiles] : ['PLAN.md']);
+  // the last commits per component hold until HEAD moves (one git log per component is slow: not on every refresh)
+  if (gitCache['\0head'] !== tickCache.headSha) { for (const k of Object.keys(gitCache)) delete gitCache[k]; gitCache['\0head'] = tickCache.headSha; }
   const tasks = plan.tasks.map(t => {
     const last = view.statuses[t.id];
     const task = {
@@ -287,7 +294,7 @@ function build(loc, { runTests = false, now = Date.now(), gitCache = {}, tickCac
   const components = plan.components.map(c => {
     const ts = tasks.filter(t => t.component === c.id);
     const key = c.files.join('|');
-    if (!(key in gitCache)) gitCache[key] = lastCommitFor(root, c.files);
+    if (!light && !(key in gitCache)) gitCache[key] = lastCommitFor(root, c.files);
     const touchedAt = Math.max(0, ...sessions.flatMap(s => s.files.filter(f => f.components.includes(c.id)).map(f => f.at)));
     return {
       id: c.id, title: c.title, plan: c.plan, tech: c.tech || '',
@@ -296,7 +303,7 @@ function build(loc, { runTests = false, now = Date.now(), gitCache = {}, tickCac
       agents: live.filter(s => s.files.some(f => f.components.includes(c.id) && now - f.at < lib.LEASE_MS) || s.claims.some(k => ts.some(t => t.id === k))).map(s => s.agent),
       claims: ts.filter(t => t.claim).map(t => ({ task: t.id, by: t.claim.by })),
       uncommitted: changes.filter(ch => ch.components.includes(c.id)).length,
-      lastCommit: gitCache[key], touchedAt: touchedAt || null,
+      lastCommit: gitCache[key] ?? null, touchedAt: touchedAt || null,
       evidenceFailed: ts.filter(t => t.problems.length).map(t => t.id),
       conflict: conflicts.filter(x => x.component === c.id || (x.components || []).includes(c.id)).reduce((m, x) => (x.severity === 'high' ? 'high' : m === 'high' ? m : x.severity === 'medium' ? 'medium' : m || 'low'), null),
     };
@@ -335,7 +342,7 @@ function build(loc, { runTests = false, now = Date.now(), gitCache = {}, tickCac
     // notes between agents, questions to the person, the person's answers and directives
     inbox: inbox.view(inbox.readAll(stateDir, now), view),
     // tokens, cost, output and the day's timeline; who needs their person
-    kpi: kpi.figures({ root, stateDir, sessions, events, tasks, now, cache: tickCache.kpi = tickCache.kpi || {} }),
+    kpi: light ? null : kpi.figures({ root, stateDir, sessions, events, tasks, now, cache: tickCache.kpi = tickCache.kpi || {} }),
     attention: kpi.attention(sessions, now),
   };
 }
@@ -372,13 +379,12 @@ function serve(loc, { port = PORT, tries = PORT_CHOSEN ? 1 : PORT_TRIES, runTest
   const clients = new Set();
   const gitCache = {};
   const tickCache = {};
-  let state = build(loc, { runTests, gitCache, tickCache });
+  // answer at once with the light state (the extension waits 30 s for the address); the full one follows right after
+  let state = build(loc, { runTests, gitCache, tickCache, light: true });
   let lastJson = JSON.stringify(state);
 
   const refresh = (why) => {
     try {
-      // the git cache is per refresh: a commit changes what "last commit" means
-      for (const k of Object.keys(gitCache)) delete gitCache[k];
       state = build(loc, { runTests, gitCache, tickCache });
       const json = JSON.stringify(state);
       if (json === lastJson) return;
@@ -485,6 +491,8 @@ function serve(loc, { port = PORT, tries = PORT_CHOSEN ? 1 : PORT_TRIES, runTest
         }
       }
       resolve({ server, url, refresh });
+      // the full state (figures, last commits) once the address is out
+      setTimeout(() => refresh('start'), 200).unref?.();
     };
     attempt(port, Math.max(1, tries));
   });

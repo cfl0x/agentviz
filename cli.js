@@ -18,7 +18,8 @@
  *   agentviz hook     the Claude Code hook entry point (hook.js); registered by init, not called by hand
  *
  * Everything depends only on PLAN.md and git, nothing on this repository, so the folder can be copied, installed
- * (`npm install -g <folder>`) or run with npx from a clone, and `init` points the hooks at wherever it lives.
+ * (`npm install -g <folder>`) or run with npx from a clone. The hooks always call the copy in <repo>/.agentviz through
+ * $CLAUDE_PROJECT_DIR, so .claude/settings.json works in every clone; `init` from elsewhere copies agentviz there first.
  */
 const fs = require('fs');
 const path = require('path');
@@ -145,7 +146,9 @@ async function update() {
   if (!newer(tag, pkg.version) && !args.find(a => !a.startsWith('--'))) { console.log('Up to date.'); return; }
   const lib = require('./lib');
   const loc = lib.locate(process.cwd());
-  const vendored = loc && path.resolve(__dirname).toLowerCase() === path.join(loc.root, '.agentviz').toLowerCase();
+  // the repository's own copy is what an update replaces, whichever agentviz runs it (the plugin's, a global one): a
+  // global install plus init would point the repository's hooks at a path that exists only on this machine
+  const vendored = loc && (path.resolve(__dirname).toLowerCase() === path.join(loc.root, '.agentviz').toLowerCase() || fs.existsSync(path.join(loc.root, '.agentviz', 'cli.js')));
   const steps = vendored || !loc
     ? [['npx', ['-y', `github:${slug}#${tag}`, 'setup', '--no-board']]]
     : [['npm', ['install', '-g', `github:${slug}#${tag}`]], ['agentviz', ['init']]];
@@ -198,21 +201,28 @@ function addScriptsText(text, add) {
   return null;
 }
 
-function setup() {
-  const lib = require('./lib');
+/** Copies this agentviz into <root>/.agentviz (nothing when it runs from there) and returns that folder. */
+function copyInto(root) {
   const { spawnSync } = require('child_process');
-  const loc = lib.locate(process.cwd());
-  if (!loc) { console.error('agentviz setup: run it inside a git repository'); process.exit(2); }
   const here = path.resolve(__dirname);
-  const dest = path.join(loc.root, '.agentviz');
+  const dest = path.join(root, '.agentviz');
   const pkg = require('./package.json');
   if (path.resolve(dest).toLowerCase() !== here.toLowerCase()) {
     fs.mkdirSync(dest, { recursive: true });
     for (const f of [...new Set([...pkg.files, 'package.json'])]) fs.copyFileSync(path.join(here, f), path.join(dest, f));
     // the hooks run .agentviz/hook.js: a clone has them only when the folder is committed, otherwise it runs setup once
-    const ignored = spawnSync('git', ['check-ignore', '-q', dest], { cwd: loc.root }).status === 0;
+    const ignored = spawnSync('git', ['check-ignore', '-q', dest], { cwd: root }).status === 0;
     console.log(`.agentviz/: agentviz ${pkg.version} copied into the repository (${ignored ? 'it is gitignored here: every clone runs `agentviz setup` once for the hooks to work' : 'commit it, so every clone has the hooks'})`);
   }
+  return dest;
+}
+
+function setup() {
+  const lib = require('./lib');
+  const { spawnSync } = require('child_process');
+  const loc = lib.locate(process.cwd());
+  if (!loc) { console.error('agentviz setup: run it inside a git repository'); process.exit(2); }
+  const dest = copyInto(loc.root);
   const cli = path.join(dest, 'cli.js');
   const r = spawnSync(process.execPath, [cli, 'init'], { cwd: process.cwd(), stdio: 'inherit' });
   if (r.status) process.exit(r.status);
@@ -229,8 +239,19 @@ function init() {
   const root = loc.root;
   const here = path.resolve(__dirname);
   const rel = path.relative(root, here).split(path.sep).join('/');
-  const inside = rel && !rel.startsWith('..');
-  const hookCmd = inside ? `node "$CLAUDE_PROJECT_DIR/${rel}/hook.js"` : `node "${here.split(path.sep).join('/')}/hook.js"`;
+  const inside = rel && !rel.startsWith('..') && !path.isAbsolute(rel);
+  // the hooks always call a copy inside the repository through $CLAUDE_PROJECT_DIR: .claude/settings.json is shared, so a
+  // path of this machine (a global install, the npx cache, a plugin's folder) would break every other clone.
+  // A plugin that bundles agentviz registers the hooks itself: then the repository needs none, unless it has its own copy.
+  const plugin = !inside && fs.existsSync(path.join(here, '..', '.claude-plugin', 'plugin.json'));
+  // the repository's settings may already call .agentviz/ (often gitignored: a fresh clone lacks the copy): then it gets one
+  let calls = false;
+  try { calls = Object.values(JSON.parse(fs.readFileSync(path.join(root, '.claude', 'settings.json'), 'utf8')).hooks || {}).flat().flatMap(g => g?.hooks || []).some(x => isOurHook(x) && /\.agentviz[\\/]hook\.js/.test(x.command || '')); } catch { /* none */ }
+  let ownCopy = fs.existsSync(path.join(root, '.agentviz', 'hook.js'));
+  if (!inside && !ownCopy && (!plugin || calls)) { copyInto(root); ownCopy = true; }
+  const hookRel = inside ? rel : '.agentviz';
+  const hookCmd = `node "$CLAUDE_PROJECT_DIR/${hookRel}/hook.js"`;
+  const withHooks = inside || ownCopy || !plugin;
   const out = [];
   for (const f of ['CLAUDE.md', 'AGENTS.md']) {
     if (upsertSection(path.join(root, f), '## agentviz plan convention', CONVENTION)) out.push(`${f}: convention added`);
@@ -246,19 +267,26 @@ function init() {
   const entry = { type: 'command', command: hookCmd, timeout: 15 };
   // only agentviz's own hook counts: another tool's hook that happens to be called hook.js (cf-route-hook.js) must not hide it
   const has = arr => (arr || []).some(h => (h.hooks || []).some(isOurHook));
-  // an update repoints hooks an earlier install left at another copy (an old folder, the npx cache, a global install)
-  let repointed = 0;
-  for (const arr of Object.values(settings.hooks)) for (const h of arr || []) for (const x of h.hooks || []) {
-    if (/agentviz/i.test(x.command || '') && /hook\.js/.test(x.command || '') && x.command !== hookCmd) { x.command = hookCmd; repointed++; }
+  // an update repoints hooks an earlier install left at another copy (an old folder, the npx cache, a global install);
+  // from a plugin without a copy in the repository those hooks go: the plugin's own hooks take over
+  let repointed = 0, dropped = 0;
+  for (const [ev, arr] of Object.entries(settings.hooks)) {
+    for (const h of arr || []) {
+      if (!withHooks) { const n = (h.hooks || []).length; h.hooks = (h.hooks || []).filter(x => !isOurHook(x)); dropped += n - h.hooks.length; continue; }
+      for (const x of h.hooks || []) if (isOurHook(x) && x.command !== hookCmd) { x.command = hookCmd; repointed++; }
+    }
+    if (!withHooks) { settings.hooks[ev] = (arr || []).filter(h => (h.hooks || []).length); if (!settings.hooks[ev].length) delete settings.hooks[ev]; }
   }
   if (repointed) out.push(`.claude/settings.json: ${repointed} hook${repointed === 1 ? '' : 's'} moved to ${hookCmd}`);
-  for (const ev of ['PreToolUse', 'PostToolUse']) if (!has(settings.hooks[ev])) (settings.hooks[ev] = settings.hooks[ev] || []).push({ matcher: 'Edit|Write|MultiEdit|NotebookEdit|Bash', hooks: [entry] });
+  if (dropped) out.push(`.claude/settings.json: ${dropped} agentviz hook${dropped === 1 ? '' : 's'} removed: the plugin registers them`);
+  if (!withHooks && !Object.keys(settings.hooks).length) delete settings.hooks;
+  if (withHooks) for (const ev of ['PreToolUse', 'PostToolUse']) if (!has(settings.hooks[ev])) (settings.hooks[ev] = settings.hooks[ev] || []).push({ matcher: 'Edit|Write|MultiEdit|NotebookEdit|Bash', hooks: [entry] });
   // SubagentStart / SubagentStop make each subagent an agent of its own (start and end, claims released at the end)
-  for (const ev of ['SessionStart', 'UserPromptSubmit', 'Stop', 'SessionEnd', 'SubagentStart', 'SubagentStop']) if (!has(settings.hooks[ev])) (settings.hooks[ev] = settings.hooks[ev] || []).push({ hooks: [entry] });
-  if (JSON.stringify(settings) !== settingsBefore || !settingsText) {
+  if (withHooks) for (const ev of ['SessionStart', 'UserPromptSubmit', 'Stop', 'SessionEnd', 'SubagentStart', 'SubagentStop']) if (!has(settings.hooks[ev])) (settings.hooks[ev] = settings.hooks[ev] || []).push({ hooks: [entry] });
+  if (JSON.stringify(settings) !== settingsBefore || (!settingsText && withHooks)) {
     fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
     fs.writeFileSync(settingsPath, jsonLike(settings, settingsText));
-    out.push(`.claude/settings.json: hooks -> ${hookCmd}`);
+    if (withHooks) out.push(`.claude/settings.json: hooks -> ${hookCmd}`);
   }
   const pkgPath = path.join(root, 'package.json');
   if (fs.existsSync(pkgPath)) {

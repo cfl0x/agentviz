@@ -34,6 +34,7 @@ const requirements = require('./requirements');
 const ext = require('./ext');
 const inbox = require('./inbox');
 const crypto = require('crypto');
+const { Worker, isMainThread, parentPort, workerData } = require('worker_threads');
 
 /** This copy's version, and the plugin that bundles it (a Claude Code plugin with agentviz/ next to .claude-plugin/). */
 const TOOL = (() => {
@@ -90,7 +91,10 @@ function tickCommits(root, cache, files = ['PLAN.md']) {
   const key = head + '|' + files.join('|');
   cache.headSha = head;
   if (cache.head === key && cache.ticks) return cache.ticks;
-  const out = git(root, ['log', '-n', '500', '--format=%x1e%h%x1f%ct%x1f%s', '-p', '--unified=0', '--no-color', '--', ...files]);
+  // HEAD moved on from the cached one (new commits on top): read only the new commits; their ticks are the newer ones
+  const before = cache.ticks && cache.head && cache.head.slice(cache.head.indexOf('|')) === key.slice(key.indexOf('|')) ? cache.head.slice(0, cache.head.indexOf('|')) : null;
+  const onTop = before && isAncestor(root, before, head);
+  const out = git(root, ['log', ...(onTop ? [`${before}..${head}`] : ['-n', '500']), '--format=%x1e%h%x1f%ct%x1f%s', '-p', '--unified=0', '--no-color', '--', ...files]);
   const ticks = {};
   const LINE = /^([+-])\s*[-*]\s+\[( |x|X|~|!)\]\s+.*?\{#([a-z0-9][a-z0-9-]*)\}\s*$/gim;
   for (const chunk of out.split('\x1e').slice(1)) {
@@ -100,8 +104,35 @@ function tickCommits(root, cache, files = ['PLAN.md']) {
     for (const m of chunk.slice(nl < 0 ? chunk.length : nl).matchAll(LINE)) (m[1] === '+' ? added : removed)[m[3]] = m[2].toLowerCase();
     for (const [id, ch] of Object.entries(added)) if (ch === 'x' && !ticks[id] && removed[id] !== 'x') ticks[id] = { hash, at: Number(ct) * 1000, subject };
   }
-  cache.head = key; cache.ticks = ticks; cache.headSha = head;
-  return ticks;
+  cache.head = key; cache.ticks = onTop ? { ...cache.ticks, ...ticks } : ticks; cache.headSha = head;
+  return cache.ticks;
+}
+
+/** Whether commit `a` is an ancestor of `b` (b was reached from a by new commits, no rebase or reset in between). */
+function isAncestor(root, a, b) {
+  if (!a || !b) return false;
+  return spawnSync('git', ['merge-base', '--is-ancestor', a, b], { cwd: root, windowsHide: true }).status === 0;
+}
+
+/**
+ * The last commits per component after HEAD moved from `before` to `head` by new commits: one `git log before..head`
+ * with the changed files, matched against each component's paths the way lastCommitFor's pathspecs match them.
+ * Updates `cache` (keyed by the joined files) in place.
+ */
+function advanceLastCommits(root, cache, before, head) {
+  const out = git(root, ['log', `${before}..${head}`, '--format=%x1e%h%x1f%s%x1f%ct', '--name-only', '--no-renames']);
+  const commits = out.split('\x1e').slice(1).map(chunk => {
+    const [line, ...names] = chunk.split('\n');
+    const [hash, subject, ct] = line.split('\x1f');
+    return { hash, subject, at: Number(ct) * 1000, names: names.map(n => n.trim()).filter(Boolean) };
+  });   // newest first
+  for (const key of Object.keys(cache)) {
+    if (key.startsWith('\0')) continue;
+    const specs = key.split('|').filter(Boolean).map(g => g.replace(/\*\*$/, '').replace(/\*/g, ''));
+    const hits = f => specs.some(s => s === '' || f === s.replace(/\/$/, '') || f.startsWith(s.endsWith('/') ? s : s + '/'));
+    const c = commits.find(x => x.names.some(hits));
+    if (c) cache[key] = { hash: c.hash, subject: c.subject, at: c.at };
+  }
 }
 
 /** The web address of the origin remote on GitHub, GitLab or Bitbucket: { base, commit } (commit is the path prefix), or null. */
@@ -202,9 +233,15 @@ function build(loc, { runTests = false, now = Date.now(), gitCache = {}, tickCac
 
   // tasks by component with evidence
   const evidence = check.checkEvidence(root, plan, { runTests });
-  const ticks = tickCommits(root, tickCache, planFiles.size ? [...planFiles] : ['PLAN.md']);
-  // the last commits per component hold until HEAD moves (one git log per component is slow: not on every refresh)
-  if (gitCache['\0head'] !== tickCache.headSha) { for (const k of Object.keys(gitCache)) delete gitCache[k]; gitCache['\0head'] = tickCache.headSha; }
+  // the light state leaves out the ticking commits (one `git log -p` over the plans, slow in a long history)
+  const ticks = light ? (tickCache.ticks || {}) : tickCommits(root, tickCache, planFiles.size ? [...planFiles] : ['PLAN.md']);
+  // the last commits per component hold until HEAD moves (one git log per component is slow: not on every refresh);
+  // new commits on top update them with one git log, anything else (rebase, reset, checkout) reads them again
+  if (!light && gitCache['\0head'] !== tickCache.headSha) {
+    if (gitCache['\0head'] && isAncestor(root, gitCache['\0head'], tickCache.headSha)) advanceLastCommits(root, gitCache, gitCache['\0head'], tickCache.headSha);
+    else for (const k of Object.keys(gitCache)) delete gitCache[k];
+    gitCache['\0head'] = tickCache.headSha;
+  }
   const tasks = plan.tasks.map(t => {
     const last = view.statuses[t.id];
     const task = {
@@ -377,21 +414,45 @@ function serve(loc, { port = PORT, tries = PORT_CHOSEN ? 1 : PORT_TRIES, runTest
   // a localhost Host header against DNS rebinding, a same-origin Origin against other sites)
   const token = crypto.randomBytes(18).toString('hex');
   const clients = new Set();
-  const gitCache = {};
-  const tickCache = {};
-  // answer at once with the light state (the extension waits 30 s for the address); the full one follows right after
-  let state = build(loc, { runTests, gitCache, tickCache, light: true });
-  let lastJson = JSON.stringify(state);
+  // no state yet: the server listens at once (the extension waits 30 s for the address, a build of a large repository
+  // can take longer); the worker sends the light state first, the full one right after. Until then the page shows its
+  // empty board and /api/state waits for the first state
+  let lastJson = null;
+  const waiting = new Set();
 
-  const refresh = (why) => {
-    try {
-      state = build(loc, { runTests, gitCache, tickCache });
-      const json = JSON.stringify(state);
-      if (json === lastJson) return;
-      lastJson = json;
-      for (const res of clients) res.write(`event: state\ndata: ${json}\n\n`);
-    } catch (e) { process.stderr.write(`board: refresh after ${why} failed: ${e.message}\n`); }
+  // a refresh builds the state in a worker thread: in a large repository a build reads git and the transcripts for
+  // seconds to minutes, and the server must keep answering the page and the event stream meanwhile. One build at a
+  // time; whatever asks while one runs gets one more build after it (a poll needs none: the next poll comes anyway)
+  const publish = json => {
+    if (json === lastJson) return;
+    lastJson = json;
+    for (const res of clients) res.write(`event: state\ndata: ${json}\n\n`);
+    for (const send of waiting) send();
+    waiting.clear();
   };
+  let worker = null, busy = false, again = null, closed = false;
+  const startWorker = () => {
+    worker = new Worker(__filename, { workerData: { agentvizBuild: { loc, runTests } } });
+    worker.unref();
+    worker.on('message', m => {
+      busy = false;
+      if (m.error) process.stderr.write(`board: refresh failed: ${m.error}\n`);
+      else publish(m.json);
+      if (again && !closed) { const why = again; again = null; refresh(why); }
+    });
+    worker.on('error', e => process.stderr.write(`board: refresh worker failed: ${e.message}\n`));
+    worker.on('exit', () => { worker = null; busy = false; });
+  };
+  const refresh = (why, light = false) => {
+    if (closed) return;
+    if (busy) { if (why !== 'poll') again = why; return; }
+    if (!worker) startWorker();
+    busy = true;
+    worker.postMessage({ why, light });
+  };
+  // the light state first (no transcripts' figures, no git history), then the full one
+  refresh('start', true);
+  again = 'start';
 
   // watch what can change the picture: PLAN.md, the hook state, the git index; file content elsewhere is seen through
   // `git status`, polled, so a read never counts as a change
@@ -416,12 +477,15 @@ function serve(loc, { port = PORT, tries = PORT_CHOSEN ? 1 : PORT_TRIES, runTest
     }
     if (url.pathname.startsWith('/api/') && req.method === 'POST') return act(req, res, url.pathname.slice(5));
     if (url.pathname === '/api/state') {
-      res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
-      return res.end(lastJson);
+      const send = () => { res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(lastJson); };
+      if (lastJson !== null) return send();
+      waiting.add(send);
+      req.on('close', () => waiting.delete(send));
+      return;
     }
     if (url.pathname === '/events') {
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
-      res.write(`event: state\ndata: ${lastJson}\n\n`);
+      if (lastJson !== null) res.write(`event: state\ndata: ${lastJson}\n\n`);
       clients.add(res);
       req.on('close', () => clients.delete(res));
       return;
@@ -455,7 +519,7 @@ function serve(loc, { port = PORT, tries = PORT_CHOSEN ? 1 : PORT_TRIES, runTest
   }
 
   // stop everything that would keep the process alive: watchers, timers, open event streams
-  const shutdown = () => { clearTimeout(timer); clearInterval(poll); clearInterval(ping); for (const w of watchers) w.close(); for (const res of clients) res.end(); clients.clear(); };
+  const shutdown = () => { closed = true; if (worker) worker.terminate(); clearTimeout(timer); clearInterval(poll); clearInterval(ping); for (const w of watchers) w.close(); for (const res of clients) res.end(); clients.clear(); };
   server.on('close', shutdown);
   const close = server.close.bind(server);
   server.close = cb => { shutdown(); if (server.closeAllConnections) server.closeAllConnections(); return close(cb); };
@@ -483,7 +547,7 @@ function serve(loc, { port = PORT, tries = PORT_CHOSEN ? 1 : PORT_TRIES, runTest
       const url = `http://localhost:${server.address().port}`;
       if (log) {
         if (port && server.address().port !== port) console.log(`port ${port} is in use; the board took the next free one`);
-        console.log(`agentviz · ${state.repo} · ${url}`);
+        console.log(`agentviz · ${path.basename(loc.root)} · ${url}`);
         if (open) {
           const cp = require('child_process');
           const [cmd, a] = process.platform === 'win32' ? ['cmd', ['/c', 'start', '', url]] : process.platform === 'darwin' ? ['open', [url]] : ['xdg-open', [url]];
@@ -491,8 +555,6 @@ function serve(loc, { port = PORT, tries = PORT_CHOSEN ? 1 : PORT_TRIES, runTest
         }
       }
       resolve({ server, url, refresh });
-      // the full state (figures, last commits) once the address is out
-      setTimeout(() => refresh('start'), 200).unref?.();
     };
     attempt(port, Math.max(1, tries));
   });
@@ -509,6 +571,14 @@ function start() {
   });
 }
 
-if (require.main === module) start();
+// the refresh worker of serve(): builds the full state on request, keeping the git caches between builds
+if (!isMainThread && workerData && workerData.agentvizBuild) {
+  const { loc, runTests } = workerData.agentvizBuild;
+  const gitCache = {}, tickCache = {};
+  parentPort.on('message', m => {
+    try { parentPort.postMessage({ json: JSON.stringify(build(loc, { runTests, gitCache, tickCache, light: !!m.light })) }); }
+    catch (e) { parentPort.postMessage({ error: e.message }); }
+  });
+} else if (require.main === module) start();
 
 module.exports = { build, serve, start, talkBack, workingTree, lastCommitFor, sessionName, tickCommits, webOf, capacity, stageOf };

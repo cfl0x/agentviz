@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.8.3: The board no longer freezes
+
+- The board builds its state in a worker thread. In a large repository a build reads git and the transcripts for seconds to minutes; the server now keeps serving the page and the live updates meanwhile, and runs one build at a time instead of queueing one on every poll and hook event.
+- The board starts listening at once and sends the first state when it is ready, so the VS Code extension no longer gives up after 30 s on a large repository.
+- New commits no longer trigger a full re-read of the git history: the last commit per component, the ticking commits and the commits and lines per day are updated from just the new commits. A full read happens once a day or after a rebase or reset.
+
 ## 1.8.2: UI optimizations
 
 - Each agent circle shows its share done as a number under its id, next to the ring.

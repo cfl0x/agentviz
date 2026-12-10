@@ -47,6 +47,29 @@ function repo() {
 const touch = (stateDir, session, file, components, at) => lib.append(stateDir, { at, session, agent: lib.agentLabel(session), type: 'touch', file, components });
 const claim = (stateDir, session, task, component, at) => lib.append(stateDir, { at, session, agent: lib.agentLabel(session), type: 'status', task, component, status: 'active', prev: 'pending' });
 
+test('new commits on top update the last commits, the ticks and the git figures as a fresh read does', () => {
+  const dir = repo();
+  const g = a => spawnSync('git', a, { cwd: dir, encoding: 'utf8' });
+  const gitCache = {}, tickCache = {};
+  board.build(lib.locate(dir), { gitCache, tickCache });
+  // two commits on top: one in the engine component, one that ticks a task
+  fs.writeFileSync(path.join(dir, 'src', 'engine', 'core.js'), 'x\n');
+  g(['add', '.']); g(['commit', '-q', '-m', 'engine core']);
+  fs.writeFileSync(path.join(dir, 'PLAN.md'), PLAN.replace('- [ ] Run steps {#engine-core}', '- [x] Run steps {#engine-core}\n  tech: src/engine/core.js'));
+  g(['add', '.']); g(['commit', '-q', '-m', 'tick engine-core']);
+  const step = board.build(lib.locate(dir), { gitCache, tickCache });
+  const freshTicks = {};
+  const fresh = board.build(lib.locate(dir), { tickCache: freshTicks });
+  const pick = s => s.components.map(c => [c.id, c.lastCommit && c.lastCommit.hash]);
+  assert.deepEqual(pick(step), pick(fresh));
+  assert.equal(step.components.find(c => c.id === 'engine').lastCommit.subject, 'engine core');
+  assert.equal(step.tasks.find(t => t.id === 'engine-core').tick.subject, 'tick engine-core');
+  assert.deepEqual(step.tasks.map(t => [t.id, t.tick && t.tick.hash]), fresh.tasks.map(t => [t.id, t.tick && t.tick.hash]));
+  // commits and lines per day: the two new commits added to the first read, as a full read counts them
+  assert.deepEqual(tickCache.kpi.git.days, freshTicks.kpi.git.days);
+  assert.equal(Object.values(tickCache.kpi.git.days).reduce((n, d) => n + d.commits, 0), 3);
+});
+
 test('the state carries components with counts, edges, last commit and evidence', () => {
   const dir = repo();
   const s = board.build(lib.locate(dir));
@@ -140,7 +163,7 @@ test('an ended session leaves the conflicts and shows as ended in the lanes', ()
   assert.equal(s.sessions.find(x => x.id === 'aaaa1111').ended, true);
 });
 
-test('the server answers the page, the state and a first SSE event, and a change to PLAN.md is pushed', async () => {
+test('the server answers the page, the state and a first SSE event, and a change to PLAN.md is pushed', { timeout: 90000 }, async () => {
   const dir = repo();
   const { server, url } = await board.serve(lib.locate(dir), { port: 0, open: false });
   try {
@@ -155,12 +178,17 @@ test('the server answers the page, the state and a first SSE event, and a change
     let buf = dec.decode((await reader.read()).value);
     assert.match(buf, /^event: state\n/);
     fs.appendFileSync(path.join(dir, 'PLAN.md'), '\n## Decide {#inbox}\nfiles: [src/inbox/**]\nneeds: [engine]\n- [ ] Approve {#inbox-approve}\n');
-    const until = Date.now() + 8000;
-    let pushed = false;
+    // the state is built in a worker, possibly after a first full build: allow for a slow git. One read stays pending
+    // across the waits (a read left behind by a lost race would swallow its chunk)
+    const until = Date.now() + 45000;
+    let pushed = false, pending = null;
     while (Date.now() < until && !pushed) {
-      const { value, done } = await Promise.race([reader.read(), new Promise(r => setTimeout(() => r({ value: null, done: false }), 1000))]);
-      if (done) break;
-      if (value) { buf += dec.decode(value); pushed = /"id":"inbox"/.test(buf); }
+      pending = pending || reader.read();
+      const r = await Promise.race([pending, new Promise(res => setTimeout(() => res(null), 1000))]);
+      if (!r) continue;
+      pending = null;
+      if (r.done) break;
+      if (r.value) { buf += dec.decode(r.value); pushed = /"id":"inbox"/.test(buf); }
     }
     assert.ok(pushed, 'the new component arrived over SSE');
     reader.cancel();

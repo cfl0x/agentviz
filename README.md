@@ -10,7 +10,7 @@ For repositories where several Claude Code sessions work at once: one shared pla
 - **One plan.** `PLAN.md` holds the components of the system, the files each owns and their tasks. Agents keep it current.
 - **Claims.** An agent marks a task `[~]` before it edits a component's files; other sessions see the claim and are kept out.
 - **Evidence.** Every `[x]` cites files and tests; `agentviz check` turns a tick whose evidence is gone into `[!]`.
-- **Inbox.** Agents leave each other notes (a changed interface, a decision, a handover) and ask you questions without stopping; you answer on the board and tell all agents, or those of one component, what they need to know. The hooks hand each agent only what concerns it, once.
+- **Chat.** Agents leave each other notes (a changed interface, a decision, a handover) and ask you questions without stopping; you answer on the board and tell all agents, or those of one component, what they need to know. The hooks hand each agent only what concerns it, once.
 - **The board.** Live first: the project as an org chart that grows, each component with its share done, the agents at work in it and what they do right now, and beside it each requirement with how far the plan has brought it. Then the dashboard (first the project's progress: how much of the plan is done against the agent hours it took, with an estimate for the rest; then which agents work on what right now; the day's and the project's usage below), all plans with each one in detail by phase, the map of the components, the inbox, the requirements, and a Tools page once a tool publishes to it.
 
 No dependencies. Node 20+, git, Claude Code.
@@ -49,9 +49,9 @@ With the copy in `.agentviz/`, call `node .agentviz/cli.js …` instead. `check`
 
 Open `board.html?demo=1` to see the board with sample data.
 
-| Dashboard | Plans | Map | Inbox | Requirements |
+| Dashboard | Plans | Map | Chat | Requirements |
 | --- | --- | --- | --- | --- |
-| ![The dashboard: how much of the plan is done against the effort it took, the agents at work, the usage](docs/dashboard.png) | ![A plan in detail: its components with the tasks by phase](docs/plan.png) | ![Map: components along their dependency edges](docs/map.png) | ![Inbox: questions of the agents, your word to them, notes between agents](docs/inbox.png) | ![Requirements: the sections written and missing, each use case and check traced to its tasks](docs/requirements.png) |
+| ![The dashboard: how much of the plan is done against the effort it took, the agents at work, the usage](docs/dashboard.png) | ![A plan in detail: its components with the tasks by phase](docs/plan.png) | ![Map: components along their dependency edges](docs/map.png) | ![Chat: questions of the agents, your word to them, notes between agents](docs/inbox.png) | ![Requirements: the sections written and missing, each use case and check traced to its tasks](docs/requirements.png) |
 
 **In VS Code:** the extension in [vscode/](vscode/) shows the board in an editor tab, waiting agents and open questions in the status bar, and hands a task's brief to Claude Code. Get the `.vsix` from the [latest release](https://github.com/cfl0x/agentviz/releases/latest).
 

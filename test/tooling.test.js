@@ -51,7 +51,7 @@ function hook(dir, event, env = {}) {
 function editPlan(dir, session, from, to) {
   const p = path.join(dir, 'PLAN.md');
   fs.writeFileSync(p, fs.readFileSync(p, 'utf8').replace(from, to));
-  return hook(dir, { session_id: session, hook_event_name: 'PostToolUse', tool_name: 'Edit', tool_input: { file_path: p } });
+  return hook(dir, { session_id: session, hook_event_name: 'PostToolUse', tool_name: 'Edit', tool_input: { file_path: p, old_string: from, new_string: to } });
 }
 const writeFile = (dir, session, rel, env = {}, extra = {}) => {
   const pre = hook(dir, { session_id: session, hook_event_name: 'PreToolUse', tool_name: 'Write', tool_input: { file_path: path.join(dir, rel) }, ...extra }, env);
@@ -158,7 +158,7 @@ test('a status changed in PLAN.md by a shell command is recorded like an edit', 
   const p = path.join(dir, 'PLAN.md');
   editPlan(dir, 'aaaa1111', '- [ ] Run steps', '- [~] Run steps');
   fs.writeFileSync(p, fs.readFileSync(p, 'utf8').replace('- [~] Run steps', '- [x] Run steps'));
-  hook(dir, { session_id: 'aaaa1111', hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command: 'node update-plan.js' } });
+  hook(dir, { session_id: 'aaaa1111', hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command: 'node update-plan.js PLAN.md' } });
   hook(dir, { session_id: 'bbbb2222', hook_event_name: 'PostToolUse', tool_name: 'Edit', tool_input: { file_path: path.join(dir, 'src', 'engine', 'x.js') } });
   assert.match(planText(dir), /- \[x\] Run steps/, 'another session\'s sync must not turn the finished task back into a claim');
   assert.equal(lib.reduce(lib.readEvents(lib.locate(dir).stateDir)).statuses['engine-core'].status, 'done');
@@ -258,6 +258,46 @@ test('subagents claim apart, SubagentStop releases only that subagent, SessionEn
   view = lib.reduce(lib.readEvents(stateDir));
   assert.equal(view.claims.length, 0, 'the session took its other subagent along');
   assert.equal(view.sessions['aaaa1111~agent-b7c1d2'].ended, true);
+});
+
+test('a sibling\'s hook that runs between a claim and its own hook does not take the claim', () => {
+  const dir = scratchRepo();
+  const p = path.join(dir, 'PLAN.md');
+  const sub = (id, extra) => ({ session_id: 'aaaa1111', agent_id: id, agent_type: 'general-purpose', ...extra });
+  // a623 saves its claim; before its PostToolUse runs, sibling b7c1 runs a shell command and c9d0 writes a file
+  fs.writeFileSync(p, fs.readFileSync(p, 'utf8').replace('- [ ] Accept webhooks {#ingest-webhook}', '- [~] Accept webhooks {#ingest-webhook}\n  by: claude#aaaa › a623'));
+  hook(dir, sub('agent-b7c1d2', { hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command: 'npm test' } }));
+  hook(dir, sub('agent-c9d0e1', { hook_event_name: 'PostToolUse', tool_name: 'Write', tool_input: { file_path: path.join(dir, 'README.md') } }));
+  hook(dir, sub('agent-a623f0', { hook_event_name: 'PostToolUse', tool_name: 'Edit', tool_input: { file_path: p, old_string: '- [ ] Accept webhooks {#ingest-webhook}', new_string: '- [~] Accept webhooks {#ingest-webhook}\n  by: claude#aaaa › a623' } }));
+  const view = lib.reduce(lib.readEvents(lib.locate(dir).stateDir));
+  assert.deepEqual(view.claims.map(c => [c.task, c.by]), [['ingest-webhook', 'claude#aaaa › a623']]);
+  assert.match(planText(dir), /by: claude#aaaa › a623/);
+  assert.equal(subWrite(dir, 'aaaa1111', 'agent-a623f0', 'src/ingest/webhook.js').pre.code, 0, 'the claimant may edit');
+});
+
+test('a task the lead ticks while a subagent holds it stays done, even when another sync runs first', () => {
+  const dir = scratchRepo();
+  const p = path.join(dir, 'PLAN.md');
+  subPlan(dir, 'aaaa1111', 'agent-a623f0', '- [ ] Accept webhooks', '- [~] Accept webhooks');
+  fs.writeFileSync(p, fs.readFileSync(p, 'utf8').replace('- [~] Accept webhooks', '- [x] Accept webhooks'));
+  // another subagent's hook syncs the plan before the lead's own hook has recorded the tick
+  subWrite(dir, 'aaaa1111', 'agent-b7c1d2', 'README.md');
+  assert.match(planText(dir), /- \[x\] Accept webhooks/, 'a fresh tick is not overwritten');
+  hook(dir, { session_id: 'aaaa1111', hook_event_name: 'PostToolUse', tool_name: 'Edit', tool_input: { file_path: p, old_string: '- [~] Accept webhooks', new_string: '- [x] Accept webhooks' } });
+  hook(dir, { session_id: 'aaaa1111', agent_id: 'agent-a623f0', agent_type: 'general-purpose', hook_event_name: 'SubagentStop' });
+  assert.equal(lib.reduce(lib.readEvents(lib.locate(dir).stateDir)).statuses['ingest-webhook'].status, 'done');
+  assert.match(planText(dir), /- \[x\] Accept webhooks/);
+});
+
+test('a plan with CRLF line ends keeps one by: line per claim', () => {
+  const crlf = PLAN.replace('- [~]', '- [~]').split('\n').join('\r\n').replace('- [ ] Accept webhooks {#ingest-webhook}\r\n', '- [~] Accept webhooks {#ingest-webhook}\r\n  by: claude#aaaa \u203a a623\r\n');
+  let text = crlf;
+  for (const by of ['claude#aaaa › a623', 'claude#aaaa › a623', 'claude#aaaa > a623']) text = lib.applyStatuses(text, { 'ingest-webhook': { status: 'active', by } });
+  assert.equal(text.match(/by:/g).length, 1);
+  assert.equal(text, crlf);
+  text = lib.applyStatuses(text, { 'ingest-webhook': { status: 'active', by: 'claude#bbbb' } });
+  assert.match(text, /\r\n  by: claude#bbbb\r\n/);
+  assert.equal(text.match(/by:/g).length, 1);
 });
 
 test('a session working in a linked worktree without a subagent id is keyed by the worktree', () => {

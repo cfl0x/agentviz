@@ -71,7 +71,7 @@ function newlyWaiting(prev, state) {
   return { fresh: prev ? now.filter(w => !prev.has(w.key)) : now, keys };
 }
 
-/** The agents' open questions on the board's Inbox: [{ id, from, text }]. */
+/** The agents' open questions in the board's Chat: [{ id, from, text }]. */
 function questions(state) {
   const qs = state && state.inbox && Array.isArray(state.inbox.questions) ? state.inbox.questions : [];
   return qs.filter(q => q && !q.answer && !q.done).map(q => ({ id: String(q.id), from: String(q.from && q.from.agent || 'an agent'), text: String(q.text || '') }));
@@ -107,7 +107,7 @@ function statusOf(state) {
   lines.push(total ? `Plan: ${done}/${total} done (${Math.round((done / total) * 100)}%)` : 'Plan: no tasks yet');
   lines.push(`${w} working`);
   if (ws.length) lines.push(`Waiting for you: ${ws.map(x => x.name).join(', ')}`);
-  if (qs.length) lines.push(`Open questions on the Inbox: ${qs.length}`);
+  if (qs.length) lines.push(`Open questions in the Chat: ${qs.length}`);
   lines.push('Click to open the board');
   return { text, tooltip: lines.join('\n'), working: w, waiting: ws.length, questions: qs.length };
 }

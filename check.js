@@ -93,14 +93,15 @@ function writeEvidence(planPath, results, root = null) {
   const lines = fs.readFileSync(planPath, 'utf8').split('\n');
   let changed = false;
   for (const { task: t, problems } of Object.values(results).sort((a, b) => b.task.line - a.task.line)) {
-    const m = lines[t.line].match(/^(\s*[-*]\s+\[)( |x|X|~|!)(\].*)$/);
+    const m = lines[t.line].match(/^(\s*[-*]\s+\[)( |x|X|~|!)(\][^\n]*)$/);
+    const eol = lines[t.line].endsWith('\r') ? '\r' : '';
     if (!m) continue;
     let j = t.line + 1;
     let checkAt = -1;
     while (j < lines.length && /^\s+(tech|by|from|horizon|check):/i.test(lines[j])) { if (/^\s+check:/i.test(lines[j])) checkAt = j; j++; }
     const indent = (lines[t.line].match(/^\s*/)[0]) + '  ';
     if (problems.length) {
-      const note = `${indent}check: evidence failed ${new Date().toISOString().slice(0, 10)}: ${problems.join('; ')}`;
+      const note = `${indent}check: evidence failed ${new Date().toISOString().slice(0, 10)}: ${problems.join('; ')}${eol}`;
       if (m[2] !== '!') { lines[t.line] = m[1] + '!' + m[3]; changed = true; }
       if (checkAt >= 0) { if (lines[checkAt] !== note) { lines[checkAt] = note; changed = true; } }
       else { lines.splice(j, 0, note); changed = true; }
@@ -119,8 +120,8 @@ function main() {
   if (!loc) { console.error('not inside a git repository'); process.exit(2); }
   const { root, stateDir } = loc;
   const planPath = path.join(root, 'PLAN.md');
-  if (!fs.existsSync(planPath)) { console.error('no PLAN.md in this repository: run `agentviz init`'); process.exit(2); }
   const plan = lib.loadPlans(root);
+  if (!plan.plans.some(p => !p.missing)) { console.error('no PLAN.md in this repository: run `agentviz init`'); process.exit(2); }
   const now = Date.now();
   const results = checkEvidence(root, plan, { runTests: args.has('--tests') });
   const failed = Object.values(results).filter(r => r.problems.length);

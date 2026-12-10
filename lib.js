@@ -19,6 +19,8 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 
 const LEASE_MS = Number(process.env.AGENTVIZ_LEASE_MINUTES || 30) * 60e3;
+/** How long a just-written plan file is left alone by the sync, so its writer's hook can record the change first. */
+const SYNC_GRACE_MS = Number(process.env.AGENTVIZ_SYNC_GRACE_SECONDS || 20) * 1000;
 const SESSION_FILES_MAX_AGE_MS = 7 * 24 * 3600e3;
 const STATUS_CHAR = { pending: ' ', done: 'x', active: '~', blocked: '!' };
 const CHAR_STATUS = { ' ': 'pending', x: 'done', X: 'done', '~': 'active', I: 'active', i: 'active', '!': 'blocked' };
@@ -58,6 +60,10 @@ const subShort = sub => { const s = String(sub); return s.startsWith('wt-') ? s.
 const subLabel = (sessionId, sub, agent = 'claude') => `${agentLabel(sessionId, agent)} › ${subShort(sub)}`;
 const rootOf = key => String(key).split('~')[0];
 const related = (a, b) => a === b || rootOf(a) === b || rootOf(b) === a;
+/** The agent a by: line names, normalized (`claude#e580 › a980`, `claude#e580 > a980` and extra words after it are one agent). */
+const byKey = text => (String(text || '').replace(/[›>]/g, '>').replace(/\s+/g, '').toLowerCase().match(/^[a-z0-9_.-]+#[a-z0-9]+(?:>[a-z0-9_-]+)?/) || [''])[0];
+/** Whether a by: line names the agent with this label. */
+const sameAgent = (by, label) => !!byKey(by) && byKey(by) === byKey(label);
 
 // ---------- PLAN.md ----------
 
@@ -146,10 +152,35 @@ function loadPlans(root, { maxDepth = 4 } = {}) {
     }
   };
   visit('PLAN.md', null, 0, null);
+  // a PLAN.md in a subfolder that no plan lists is a plan as well (under the root plan, when there is one)
+  const top = plans.find(p => p.path === 'PLAN.md' && !p.missing) ? 'PLAN.md' : null;
+  for (const rel of discoverPlans(root)) visit(rel, null, top ? 1 : 0, top);
   const count = {};
   for (const x of [...components.map(c => 'c:' + c.id), ...tasks.map(t => 't:' + t.id)]) count[x] = (count[x] || 0) + 1;
   const duplicates = Object.entries(count).filter(([, n]) => n > 1).map(([k]) => k.slice(2));
   return { plans, components, tasks, decisions, duplicates };
+}
+
+const SKIP_DIRS = new Set(['node_modules', 'dist', 'build', 'gen', 'out', 'target', 'vendor', 'coverage', 'mta_archives', 'resources', 'bin', 'obj']);
+const discovered = new Map();   // root -> { at, list }: one walk per few seconds, the hook calls loadPlans several times
+/** The PLAN.md files in subfolders of `root` (three levels, no dot-folders or build output). AGENTVIZ_DISCOVER_PLANS=off: none. */
+function discoverPlans(root, now = Date.now()) {
+  if ((process.env.AGENTVIZ_DISCOVER_PLANS || '').trim().toLowerCase() === 'off') return [];
+  const hit = discovered.get(root);
+  if (hit && now - hit.at < 5e3) return hit.list;
+  const list = [];
+  const walk = (dir, depth) => {
+    let entries = [];
+    try { entries = fs.readdirSync(path.join(root, dir), { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      if (depth > 0 && e.isFile() && e.name === 'PLAN.md') list.push(dir ? `${dir}/PLAN.md` : 'PLAN.md');
+      else if (e.isDirectory() && depth < 3 && !e.name.startsWith('.') && !SKIP_DIRS.has(e.name)) walk(dir ? `${dir}/${e.name}` : e.name, depth + 1);
+    }
+  };
+  walk('', 0);
+  list.sort();
+  discovered.set(root, { at: now, list });
+  return list;
 }
 
 /** Whether a repository-relative path is one of the plan's files (PLAN.md or a listed sub-plan). */
@@ -196,12 +227,15 @@ function applyStatuses(text, statuses) {
     const ch = STATUS_CHAR[want.status];
     if (ch !== undefined && CHAR_STATUS[m[2]] !== want.status) lines[t.line] = m[1] + ch + m[3];
     if (want.status === 'active' && want.by) {
+      // a CRLF file keeps its line ends; the sub-lines are matched without the \r, so an existing by: line is found
+      const eol = lines[t.line].endsWith('\r') ? '\r' : '';
+      const bare = l => l.replace(/\r$/, '');
       let j = t.line + 1;
       let byAt = -1;
-      while (j < lines.length && SUB_RE.test(lines[j])) { if (/^\s+by:/i.test(lines[j])) byAt = j; j++; }
+      while (j < lines.length && SUB_RE.test(bare(lines[j]))) { if (/^\s+by:/i.test(lines[j])) byAt = j; j++; }
       const indent = (lines[t.line].match(/^\s*/)[0]) + '  ';
-      if (byAt >= 0) { if (!lines[byAt].includes(want.by)) lines[byAt] = `${indent}by: ${want.by}`; }
-      else lines.splice(j, 0, `${indent}by: ${want.by}`);
+      if (byAt >= 0) { if (!sameAgent(bare(lines[byAt]).replace(/^\s+by:\s*/i, ''), want.by)) lines[byAt] = `${indent}by: ${want.by}${eol}`; }
+      else lines.splice(j, 0, `${indent}by: ${want.by}${eol}`);
     }
   }
   return lines.join('\n');
@@ -315,21 +349,29 @@ function locksOf(stateDir) {
 // ---------- sync ----------
 
 /** Brings PLAN.md and its sub-plans in `root` in line with the shared events. Returns true when a file changed. */
-function syncPlan(root, stateDir, now = Date.now()) {
+function syncPlan(root, stateDir, now = Date.now(), { own = () => false } = {}) {
   const { statuses } = reduce(readEvents(stateDir, now), now);
   if (!Object.keys(statuses).length) return false;
   let changed = false;
   for (const p of loadPlans(root).plans.filter(x => !x.missing)) {
     const file = path.join(root, p.path);
-    let text;
-    try { text = fs.readFileSync(file, 'utf8'); } catch { continue; }
-    const next = applyStatuses(text, statuses);
+    let text, mtime;
+    try { text = fs.readFileSync(file, 'utf8'); mtime = fs.statSync(file).mtimeMs; } catch { continue; }
+    // a plan file written moments ago may hold a change its writer's hook has not recorded yet (a [~] or an [x]):
+    // a shared status older than the file waits that long instead of overwriting it
+    // (`own` names the tasks the caller itself just wrote and has handled: those are synced at once)
+    let want = statuses;
+    if (now - mtime < SYNC_GRACE_MS) {
+      const tasks = new Map(parsePlan(text).tasks.map(t => [t.id, { ...t, plan: p.path }]));
+      want = Object.fromEntries(Object.entries(statuses).filter(([id, v]) => !(v.at < mtime) || (tasks.has(id) && own(tasks.get(id)))));
+    }
+    const next = applyStatuses(text, want);
     if (next !== text) { fs.writeFileSync(file, next); changed = true; }
   }
   return changed;
 }
 
 module.exports = {
-  LEASE_MS, locate, agentLabel, subKey, subLabel, rootOf, related, parsePlan, loadPlans, isPlanFile, globToRe, componentsOf, relPath, applyStatuses,
+  LEASE_MS, SYNC_GRACE_MS, locate, agentLabel, subKey, subLabel, rootOf, related, byKey, sameAgent, parsePlan, loadPlans, isPlanFile, globToRe, componentsOf, relPath, applyStatuses,
   append, readEvents, reduce, acquireLock, releaseLock, readLock, locksOf, syncPlan,
 };

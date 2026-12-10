@@ -258,7 +258,8 @@ function init() {
     if (upsertSection(path.join(root, f), '## Working in parallel', PARALLEL)) out.push(`${f}: parallel rules added`);
   }
   const plan = path.join(root, 'PLAN.md');
-  if (!fs.existsSync(plan)) { fs.writeFileSync(plan, SKELETON.replace('<project>', path.basename(root))); out.push('PLAN.md: skeleton written - backfill it from the code'); }
+  // sub-plans in subfolders are a plan already: no skeleton next to them
+  if (!fs.existsSync(plan) && !lib.loadPlans(root).plans.some(p => !p.missing)) { fs.writeFileSync(plan, SKELETON.replace('<project>', path.basename(root))); out.push('PLAN.md: skeleton written - backfill it from the code'); }
   const settingsPath = path.join(root, '.claude', 'settings.json');
   let settings = {}, settingsText = '';
   try { settingsText = fs.readFileSync(settingsPath, 'utf8'); settings = JSON.parse(settingsText); } catch { /* new */ }

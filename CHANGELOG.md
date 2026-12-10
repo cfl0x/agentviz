@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.7.2: Subagents keep their claims, Chat
+
+- Parallel subagents of one session each keep their own claims. An agent's hook records only the plan lines that agent's own tool call wrote. A sibling's fresh `[~]` or `[x]` is no longer taken over within the second before the sibling's hook runs. A `[~]` whose by: line names another agent stays that agent's claim.
+- A plan file saved moments ago is not rewritten for 20 s, so the writer's hook records the change first. A lead's `[x]` no longer falls back to `[~]` and then to `[ ]` when the subagent's claim ends.
+- PLAN.md with Windows line ends: the by: line is found and replaced, not added again on every sync. `check --write` works on such files.
+- One REQUIREMENTS.md with several plans: a PLAN.md in a subfolder (three levels) counts as a plan even when no `## plans` list names it, with or without a PLAN.md at the root.
+- The Inbox is now **Chat**: one conversation, oldest first. Agents on the left, you on the right. Answer a question in place; Enter sends to the agents.
+- On Live, a speech bubble on each component counts its open chat messages, red when a question waits for you. Click it to open the Chat.
+
 ## 1.7.1: Portable hooks, a board that starts at once
 
 - The hooks in `.claude/settings.json` always call the repository's copy through `$CLAUDE_PROJECT_DIR/.agentviz/hook.js`, never a path of one machine. `init` or `update` run from another copy (a plugin, a global install, the npx cache) copied agentviz there or replaced the repository's copy; before, they pointed the shared hooks at their own folder. From a plugin without a copy in the repository `init` adds no hooks: the plugin registers them.

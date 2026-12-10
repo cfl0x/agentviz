@@ -144,3 +144,32 @@ test('the board shows every plan with its own counts, and tasks and components s
   assert.match(s.tasks.find(t => t.id === 'app-load').tick.subject, /plans/, 'ticks are read from the sub-plans too');
   assert.deepEqual(s.duplicates, ['app-list']);
 });
+
+test('one REQUIREMENTS.md, several PLAN.md in subfolders nobody lists, with or without a root plan', () => {
+  for (const withRoot of [true, false]) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agentviz-plans-'));
+    spawnSync('git', ['init', '-q'], { cwd: dir });
+    const put = (rel, text) => { fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true }); fs.writeFileSync(path.join(dir, rel), text); };
+    if (withRoot) put('PLAN.md', '# Root\n\n## Core {#core}\nfiles: [core/**]\n- [x] Base {#core-base}\n  meets: [R1]\n');
+    put('eventstudio/PLAN.md', '# Studio\n\n## Designer {#es}\nfiles: [src/**]\n- [ ] Draw it {#es-draw}\n  meets: [R1, R2]\n');
+    put('ui5-ext/PLAN.md', '# UI5\n\n## Text diff {#ux}\nfiles: [src/**]\n- [x] Diff it {#ux-diff}\n  meets: [R2]\n');
+    put('node_modules/x/PLAN.md', '# not a plan\n');
+    put('REQUIREMENTS.md', '# Requirements\n\n## 1. Business goal and use case\n### R1 First (P1)\nText.\n### R2 Second (P2)\nText.\n\n## 3. Input and output\nIn, out.\n');
+    const p = lib.loadPlans(dir);
+    assert.deepEqual(p.plans.map(x => [x.path, x.parent]), [...(withRoot ? [['PLAN.md', null]] : []), ['eventstudio/PLAN.md', withRoot ? 'PLAN.md' : null], ['ui5-ext/PLAN.md', withRoot ? 'PLAN.md' : null]]);
+    assert.deepEqual(lib.componentsOf(p, 'eventstudio/src/a.js'), ['es']);
+    assert.equal(lib.isPlanFile(dir, 'ui5-ext/PLAN.md'), true);
+    const s = board.build(lib.locate(dir), { now: Date.now(), light: true });
+    assert.deepEqual(s.requirements.ids.map(r => [r.id, r.state, r.tasks.map(t => t.plan)]), [
+      ['R1', 'planned', [...(withRoot ? ['PLAN.md'] : []), 'eventstudio/PLAN.md']],
+      ['R2', 'planned', ['eventstudio/PLAN.md', 'ui5-ext/PLAN.md']],
+    ]);
+    // a claim in a discovered plan is recorded and guards its files
+    const pf = path.join(dir, 'eventstudio', 'PLAN.md');
+    fs.writeFileSync(pf, fs.readFileSync(pf, 'utf8').replace('- [ ] Draw it', '- [~] Draw it'));
+    hook(dir, { session_id: 'aaaa1111', hook_event_name: 'PostToolUse', tool_name: 'Edit', tool_input: { file_path: pf, old_string: '- [ ] Draw it', new_string: '- [~] Draw it' } });
+    assert.equal(hook(dir, { session_id: 'aaaa1111', hook_event_name: 'PreToolUse', tool_name: 'Write', tool_input: { file_path: path.join(dir, 'eventstudio', 'src', 'a.js') } }).code, 0);
+    assert.equal(hook(dir, { session_id: 'bbbb2222', hook_event_name: 'PreToolUse', tool_name: 'Write', tool_input: { file_path: path.join(dir, 'ui5-ext', 'src', 'a.js') } }).code, 2);
+    assert.match(fs.readFileSync(pf, 'utf8'), /- \[~\] Draw it \{#es-draw\}\n  meets: \[R1, R2\]\n  by: claude#aaaa/);
+  }
+});

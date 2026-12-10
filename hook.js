@@ -29,7 +29,7 @@
  * AGENTVIZ_INBOX=off only the inbox (notes, questions, directives).
  *
  * Plugin mode (`agentviz hook --plugin`, for a Claude Code plugin that bundles agentviz and registers its hooks for
- * every repository): the hook acts only in a repository with a PLAN.md, stays out of one that registers agentviz's
+ * every repository): the hook acts only in a repository with a PLAN.md (at its root or in a subfolder), stays out of one that registers agentviz's
  * hooks itself (no event counted twice), and at session start gives the agent the convention when CLAUDE.md lacks it.
  */
 const fs = require('fs');
@@ -88,6 +88,41 @@ function postToolHookMissing(root) {
 function planOf(root) {
   try { return lib.loadPlans(root); } catch { return { plans: [], components: [], tasks: [] }; }
 }
+/**
+ * Which tasks a tool call wrote: Write the whole file, Edit and
+ * MultiEdit the lines their new text covers (a task with its sub-lines such as by:).
+ */
+function editedBy(root, rel, tool, input, agent) {
+  // a shell command that names a plan file wrote it; any other command (it may still have run a script that changed the
+  // plan) owns only the [~] tasks that name this agent: everything else may be another agent's unrecorded edit
+  if (tool === 'Bash') return /PLAN\.md/i.test(String(input.command || '')) ? () => true : t => t.status === 'active' && lib.sameAgent(t.by, agent);
+  const inFile = t => (t.plan || 'PLAN.md').toLowerCase() === String(rel).toLowerCase();
+  if (tool === 'Write') return inFile;
+  const news = (tool === 'MultiEdit' ? (input.edits || []).map(e => e.new_string) : [input.new_string]).filter(x => typeof x === 'string');
+  if (!news.length) return inFile;
+  let text = '';
+  try { text = fs.readFileSync(path.join(root, rel), 'utf8'); } catch { return inFile; }
+  const lines = text.split('\n');
+  const ranges = [];
+  for (const n of news) {
+    let at = text.indexOf(n);
+    if (!n || at < 0) continue;
+    for (; at >= 0; at = text.indexOf(n, at + 1)) {
+      const a = text.slice(0, at).split('\n').length - 1;
+      ranges.push([a, a + n.split('\n').length - 1]);
+    }
+  }
+  const sub = /^\s+(tech|by|from|horizon|check|meets):/i;
+  return t => {
+    if (!inFile(t)) return false;
+    // an edit whose text is not found (rewritten meanwhile) still owns the tasks whose id it names
+    if (news.some(n => n.includes(`{#${t.id}}`))) return true;
+    let end = t.line;
+    while (end + 1 < lines.length && sub.test(lines[end + 1])) end++;
+    return ranges.some(([a, b]) => a <= end && b >= t.line);
+  };
+}
+
 /** The plan file that holds a component (PLAN.md, or the sub-plan it is written in). */
 const planFileOf = (plan, comps) => plan.components.find(c => comps.includes(c.id))?.plan || 'PLAN.md';
 
@@ -164,7 +199,7 @@ function main() {
   }
   const { root, stateDir } = loc;
   // from a plugin: only where a plan exists, and never next to the repository's own agentviz hooks
-  if (PLUGIN && (!fs.existsSync(path.join(root, 'PLAN.md')) || registersItself(root))) return;
+  if (PLUGIN && ((!fs.existsSync(path.join(root, 'PLAN.md')) && !lib.loadPlans(root).plans.some(p => !p.missing)) || registersItself(root))) return;
   const sid = ev.session_id || 'manual';
   let sub = ev.agent_id ? String(ev.agent_id) : null;
   // a session that started in this worktree (claude -w) is at home there; only one that came from elsewhere is keyed by it
@@ -269,17 +304,23 @@ function main() {
     if (!rel && !planChanged) { lib.append(stateDir, { ...base, type: 'heartbeat' }); tell('PostToolUse', deliver(stateDir, session, now)); return; }
     const plan = planOf(root);
     const notes = [];
+    let mine = () => false;
     if (planChanged) {
       // every task whose checkbox differs from the shared view is this session's status change
       const view = lib.reduce(lib.readEvents(stateDir, now), now);
+      mine = editedBy(root, rel, ev.tool_name, input, agent);
       for (const t of plan.tasks) {
+        // only the tasks this tool call wrote are this agent's changes; a sibling's fresh [~] or [x] elsewhere in the
+        // plan is recorded by the sibling's own hook
+        if (!mine(t)) continue;
+        // a [~] whose by: line names another agent that is not this one's family is that agent's claim
+        if (t.status === 'active' && t.by && !lib.sameAgent(t.by, agent) && Object.values(view.sessions).some(s => s.agent && lib.sameAgent(t.by, s.agent) && !lib.related(s.id, session))) continue;
         const shared = view.statuses[t.id];
         const before = shared ? shared.status : null;
-        // an agent takes over the owner's claim by writing its own name on the by: line of the [~] task
-        const takeover = t.status === 'active' && shared?.status === 'active' && String(shared.session).startsWith('human:') && !!t.by && t.by !== shared.by;
+        // an agent takes over the owner's claim (made on the board) by writing its own name on the by: line of the [~] task
+        const takeover = t.status === 'active' && shared?.status === 'active' && String(shared.session).startsWith('human:') && !!t.by && !lib.sameAgent(t.by, shared.by);
         if ((before === t.status && !takeover) || (!shared && t.status !== 'active')) continue;
-        // the owner's claim (made on the board) passes to the agent that takes the task
-        if (t.status === 'active' && shared?.status === 'active' && !lib.related(shared.session, session) && !String(shared.session).startsWith('human:')) {
+        if (t.status === 'active' && shared?.status === 'active' && !takeover && !lib.related(shared.session, session) && !String(shared.session).startsWith('human:')) {
           notes.push(`#${t.id} is already claimed by ${shared.by}; your [~] was not recorded. Pick another task or ask ${shared.by}'s owner.`);
           continue;
         }
@@ -298,7 +339,7 @@ function main() {
         notes.push(`You changed ${rel} (#${components.join(', #')}) without a task of that component marked [~] by you in ${planFileOf(plan, components)}. Mark the task you are working on.`);
       }
     }
-    lib.syncPlan(root, stateDir, now);
+    lib.syncPlan(root, stateDir, now, { own: mine });
     const mail = deliver(stateDir, session, now);
     tell('PostToolUse', [[...new Set(notes)].join('\n'), mail].filter(Boolean).join('\n\n'));
   }

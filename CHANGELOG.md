@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.8.2: UI optimizations
+
+- Each agent circle shows its share done as a number under its id, next to the ring.
+- Less violet on Live: activity is green, completion is the one violet, and the rest is neutral. Subagents are smaller circles on dashed links. Plan-area tags, "+N files" pills and pressed buttons are grey.
+- The map fills the window below the figures, and the inspector matches its height. The drawing starts below its toolbar, so nothing hides under it. Conflict labels sit on top of the circles. Labels grow less in narrow windows.
+- New files glide out of their agent without bouncing. The figure cards are more compact.
+
 ## 1.8.1: Live moves
 
 - The Live map shows work as it happens. Working agents send out ripples, and the edges to them flow. Sparks fly from an agent into the files it is writing. A new file flies out of its agent into place, and a file that grows bumps. When a task is done, a burst runs around the agent and the middle.

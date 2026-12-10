@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.7.0: Live
+
+- A new first page, **Live**: the project as an org chart that grows with the plan. The project on top, its plans (or, in one plan, its top folders) below, each component with its share done.
+- Each component shows who works in it right now and what they do (editing, running, thinking, waiting for you), the task they are on and the files that changed in the last minutes. A component an agent works in glows; a new component grows in.
+- Beside it the requirements: each id with its tasks done, the components that deliver it, and the ones not in the plan yet. Point at a requirement to light up its components, at a component to light up its requirements.
+- The dashboard with its statistics stays one page further down.
+
 ## 1.6.1: R-ids for requirements
 
 - Requirements and checks are numbered with one prefix: `R1`, `R2`, … (`### R1 Title (P1)`, `- **R3** (R1) Given ..., when ..., then ...`, `meets: [R1, R3]`). The priority stays `(P1)` to `(P3)`: P1 must have, P2 should have, P3 nice to have. The older UC, AC, FR, NFR and SC ids still count, so existing files keep working.

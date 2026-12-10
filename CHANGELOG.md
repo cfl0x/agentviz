@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.8.1: Live moves
+
+- The Live map shows work as it happens. Working agents send out ripples, and the edges to them flow. Sparks fly from an agent into the files it is writing. A new file flies out of its agent into place, and a file that grows bumps. When a task is done, a burst runs around the agent and the middle.
+- With reduced motion set in the system, only soft fades remain.
+
 ## 1.8.0: A radial Live page, a new look
 
 - **Live** shows the agents as a radial map on a dot grid. The lead sits in the middle with the plan's share done as a ring, its subagents around it (with several leads, the project in the middle) and the files each agent wrote in the last half hour around it. A file's size follows the square root of the lines written today. More than 4 files fold into a "+N files" pill; click it to unfold. Conflicts between agents show as dashed chords. Drag to pan, scroll or use the buttons to zoom, hover for details.
